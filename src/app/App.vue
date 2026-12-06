@@ -8,10 +8,12 @@ import DeskLayout from '@/layouts/DeskLayout.vue';
 import ReadingLayout from '@/layouts/ReadingLayout.vue';
 import { useCatalog } from '@/modules/cloud/queries';
 import { syncSession } from '@/modules/auth/session';
+import { useFocusClock } from '@/modules/time-records/useFocusTimer';
 
 import { companyCatalogKey } from '@/shared/composables/useCompanyCatalog';
 const { data } = useCatalog();
 const route = useRoute();
+useFocusClock();
 provide(
   companyCatalogKey,
   computed(() => ({
@@ -95,10 +97,12 @@ onUnmounted(() => window.removeEventListener('storage', syncSession));
 
 <template>
   <NConfigProvider :theme-overrides="theme" :locale="zhCN" :date-locale="dateZhCN">
-    <NDialogProvider
-      ><NMessageProvider
-        ><RouterView v-if="route.meta.public" /><ReadingLayout
-          v-else-if="route.meta.immersive" /><DeskLayout v-else /></NMessageProvider
-    ></NDialogProvider>
+    <NDialogProvider>
+      <NMessageProvider>
+        <RouterView v-if="route.meta.public || route.meta.standalone" :key="route.path" />
+        <ReadingLayout v-else-if="route.meta.immersive" />
+        <DeskLayout v-else />
+      </NMessageProvider>
+    </NDialogProvider>
   </NConfigProvider>
 </template>

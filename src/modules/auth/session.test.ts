@@ -112,18 +112,37 @@ describe('面经会话与权限', () => {
         { path: '/reading/:id?', component: view },
         { path: '/questions', component: view },
         { path: '/settings', component: view, meta: { admin: true } },
+        { path: '/preferences', component: view },
+        { path: '/notebooks/:id?', component: view },
+        { path: '/notebooks/:id/playground', component: view, meta: { standalone: true } },
       ],
     });
     installAuthGuards(router);
     await router.push('/reading/q-1?search=并发&pageSize=50');
     expect(router.currentRoute.value.path).toBe('/login');
     expect(router.currentRoute.value.query.returnTo).toBe('/reading/q-1?search=并发&pageSize=50');
+    await router.push('/notebooks/book-1');
+    expect(router.currentRoute.value.query.returnTo).toBe('/notebooks/book-1');
+    await router.push('/preferences');
+    expect(router.currentRoute.value.path).toBe('/login');
+    const preferencesReturn = safeReturn(router.currentRoute.value.query.returnTo);
+    expect(preferencesReturn).toBe('/preferences');
+    await router.push('/notebooks/book-1/playground');
+    expect(router.currentRoute.value.path).toBe('/login');
+    const resume = safeReturn(router.currentRoute.value.query.returnTo);
+    expect(resume).toBe('/notebooks/book-1/playground');
     fetcher
       .mockResolvedValueOnce(reply({ token: 'guest-token' }))
       .mockResolvedValueOnce(reply(guest));
     await login();
+    await router.replace(resume);
+    expect(router.currentRoute.value.path).toBe(resume);
+    await router.replace(preferencesReturn);
+    expect(router.currentRoute.value.path).toBe('/preferences');
     await router.push('/settings');
     expect(router.currentRoute.value.path).toBe('/questions');
+    await router.push('/notebooks/book-1');
+    expect(router.currentRoute.value.path).toBe('/notebooks/book-1');
   });
   it.each([
     'https://example.com',
@@ -132,10 +151,24 @@ describe('面经会话与权限', () => {
     '/questions\\evil',
     '/settings/../../login',
     '/other',
+    '/notebooks/../../login',
+    '/notebooks\\evil',
+    '/notebooks/playground/../../settings',
+    '/notebooks/book-1/playground/extra',
+    '/time-records/stats/extra',
+    '/time-records/tasks/extra',
   ])('返回地址拒绝越界：%s', (value) => {
     expect(safeReturn(value)).toBe('/questions');
   });
-  it('返回地址保留题目路径和查询参数', () => {
+  it('返回地址保留题目、题本路径和查询参数', () => {
+    expect(safeReturn('/notebooks')).toBe('/notebooks');
+    expect(safeReturn('/time-records')).toBe('/time-records');
+    expect(safeReturn('/time-records/stats?demo=1')).toBe('/time-records/stats?demo=1');
+    expect(safeReturn('/time-records/tasks')).toBe('/time-records/tasks');
+    expect(safeReturn('/notebooks/book-1?from=list')).toBe('/notebooks/book-1?from=list');
+    expect(safeReturn('/notebooks/book-1/playground?from=list#editor')).toBe(
+      '/notebooks/book-1/playground?from=list#editor',
+    );
     expect(safeReturn('/reading/q-1?search=%E5%B9%B6%E5%8F%91&pageSize=50')).toBe(
       '/reading/q-1?search=%E5%B9%B6%E5%8F%91&pageSize=50',
     );

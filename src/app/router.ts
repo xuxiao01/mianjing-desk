@@ -9,6 +9,32 @@ export const router = createRouter({
     },
     { path: '/', redirect: '/questions' },
     {
+      path: '/notebooks/:id/playground',
+      name: 'notebook-playground',
+      component: () => import('@/modules/notebooks/playground/PlaygroundPage.vue'),
+      meta: { title: 'JavaScript 练习台', standalone: true },
+    },
+    {
+      path: '/notebooks/:id?',
+      component: () => import('@/modules/notebooks/NotebooksPage.vue'),
+      meta: { title: '算法做题本', localNotebooks: true },
+    },
+    {
+      path: '/time-records',
+      component: () => import('@/modules/time-records/TimeRecordsPage.vue'),
+      meta: { title: '时间记录', localTimeRecords: true },
+    },
+    {
+      path: '/time-records/stats',
+      component: () => import('@/modules/time-records/FocusStatsPage.vue'),
+      meta: { title: '数据统计', localTimeRecords: true },
+    },
+    {
+      path: '/time-records/tasks',
+      component: () => import('@/modules/time-records/FocusTasksPage.vue'),
+      meta: { title: '任务清单', localTimeRecords: true },
+    },
+    {
       path: '/questions/:id?',
       component: () => import('@/modules/cloud/QuestionsPage.vue'),
       meta: { title: '我的题库' },
@@ -25,6 +51,11 @@ export const router = createRouter({
       path: '/settings',
       component: () => import('@/modules/cloud/SettingsPage.vue'),
       meta: { title: '数据管理', admin: true },
+    },
+    {
+      path: '/preferences',
+      component: () => import('@/modules/preferences/PreferencesPage.vue'),
+      meta: { title: '设置' },
     },
     {
       path: '/:pathMatch(.*)*',

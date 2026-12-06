@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount, flushPromises } from '@vue/test-utils';
 import { router as appRouter } from './router';
 import DeskLayout from '@/layouts/DeskLayout.vue';
+import { canEdit } from '@/modules/auth/session';
 
 vi.mock('@/modules/auth/session', async () => {
   const { ref } = await import('vue');
@@ -31,11 +32,14 @@ describe('精简导航与旧链接兼容', () => {
       expect(wrapper.find('.brand img').attributes('src')).toBe('/mianjing/favicon.svg?v=mono');
       expect(wrapper.findAll('nav a').map((link) => link.attributes('href'))).toEqual([
         '/mianjing/questions',
+        '/mianjing/notebooks',
+        '/mianjing/time-records',
         '/mianjing/settings',
+        '/mianjing/preferences',
       ]);
-      await wrapper.find('nav a[href="/mianjing/settings"]').trigger('click');
+      await wrapper.get('nav a[href="/mianjing/time-records"]').trigger('click');
       await flushPromises();
-      expect(router.currentRoute.value.path).toBe('/settings');
+      expect(router.currentRoute.value.path).toBe('/time-records');
     } finally {
       wrapper.unmount();
       vi.unstubAllEnvs();
@@ -50,20 +54,71 @@ describe('精简导航与旧链接兼容', () => {
       expect(router.currentRoute.value.matched.at(-1)?.meta.title).toBe('我的题库');
     },
   );
-  it('导航只保留题库和数据管理，窄屏菜单仍可打开并在切换后关闭', async () => {
+  it('JS 练习台直达解析为独立页面并保留子路径前缀', async () => {
+    const router = makeRouter('/mianjing/');
+    const path = '/notebooks/book-1/playground';
+    await router.push(path);
+    expect(router.currentRoute.value.params.id).toBe('book-1');
+    expect(router.currentRoute.value.meta).toEqual({
+      title: 'JavaScript 练习台',
+      standalone: true,
+    });
+    expect(router.resolve(path).href).toBe('/mianjing' + path);
+  });
+  it.each([
+    ['/time-records/stats', '数据统计'],
+    ['/time-records/tasks', '任务清单'],
+  ])('%s 直达时保留子路径并选中时间记录导航', async (path, title) => {
+    const router = makeRouter('/mianjing/');
+    await router.push(path);
+    const wrapper = mount(DeskLayout, {
+      global: { plugins: [router], stubs: { RouterView: true } },
+    });
+    try {
+      expect(router.currentRoute.value.meta).toEqual({ title, localTimeRecords: true });
+      expect(router.resolve(path).href).toBe('/mianjing' + path);
+      expect(wrapper.get('nav a[href="/mianjing/time-records"]').classes()).toContain('active');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it('导航增加本地做题本，窄屏菜单仍可打开并在切换后关闭', async () => {
     const router = makeRouter();
     await router.push('/questions');
     const wrapper = mount(DeskLayout, {
       global: { plugins: [router], stubs: { RouterView: true } },
     });
-    expect(wrapper.findAll('nav a').map((link) => link.text())).toEqual(['我的题库', '数据管理']);
+    expect(wrapper.findAll('nav a').map((link) => link.text())).toEqual([
+      '我的题库',
+      '算法做题本',
+      '时间记录',
+      '数据管理',
+      '设置',
+    ]);
     expect(wrapper.text()).not.toMatch(/面经记录|今日复习/);
     await wrapper.find('[aria-label="打开导航"]').trigger('click');
     expect(wrapper.find('aside').classes()).toContain('is-open');
-    await wrapper.find('nav a[href="/settings"]').trigger('click');
+    await wrapper.get('nav a[href="/preferences"]').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe('/settings');
+    expect(router.currentRoute.value.path).toBe('/preferences');
+    expect(wrapper.get('nav a[href="/preferences"]').classes()).toContain('active');
     expect(wrapper.find('aside').classes()).not.toContain('is-open');
     wrapper.unmount();
+  });
+  it('游客可使用设置，数据管理仍仅向管理员展示', async () => {
+    const access = vi.spyOn(canEdit, 'value', 'get').mockReturnValue(false);
+    try {
+      const router = makeRouter();
+      await router.push('/preferences');
+      const wrapper = mount(DeskLayout, {
+        global: { plugins: [router], stubs: { RouterView: true } },
+      });
+      expect(wrapper.find('nav a[href="/settings"]').exists()).toBe(false);
+      expect(wrapper.get('nav a[href="/preferences"]').classes()).toContain('active');
+      expect(router.currentRoute.value.meta.admin).toBeUndefined();
+      wrapper.unmount();
+    } finally {
+      access.mockRestore();
+    }
   });
 });

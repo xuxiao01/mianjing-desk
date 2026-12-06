@@ -6,6 +6,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { NDialogProvider, NMessageProvider } from 'naive-ui';
 import QuestionsPage from './QuestionsPage.vue';
 import { cloud } from './api';
+import SessionActions from '@/modules/auth/SessionActions.vue';
 import { identity } from '@/modules/auth/session';
 import { companyCatalogKey } from '@/shared/composables/useCompanyCatalog';
 import type { Question, Occurrence, ListResult } from './types';
@@ -457,6 +458,26 @@ describe('云端题库界面', () => {
     expect(document.querySelector('.filter-condition-row')?.textContent).toContain('已整理');
     expect(button('算法练习').getAttribute('aria-pressed')).toBe('true');
     expect(button('排序').textContent).toContain('最近更新');
+  });
+  it.each(['/questions', '/reading'])('在 %s 用快捷键搜索并清除关键词', async (path) => {
+    await router.push({ path, query: { category: '手撕' } });
+    await settle();
+    expect((await key('/', {}, document.body)).defaultPrevented).toBe(true);
+    const search = wrapper.get<HTMLInputElement>('.filter-search-input input').element;
+    expect(document.activeElement).toBe(search);
+    expect(wrapper.find('.filter-search-input kbd').exists()).toBe(false);
+    expect(button('清除搜索关键词')).toBeUndefined();
+
+    await input(search, '并发');
+    const clear = button('清除搜索关键词');
+    clear.focus();
+    expect((await key('Enter', {}, clear)).defaultPrevented).toBe(false);
+    await click('清除搜索关键词');
+    expect(router.currentRoute.value.query).toEqual({ category: '手撕' });
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+    expect(button('清除搜索关键词')).toBeUndefined();
+    expect(wrapper.find('#reading-search-panel').exists()).toBe(path === '/reading');
   });
   it('清除筛选只更新一次URL，保留分类、排序和每页数量，重置分页', async () => {
     await router.replace(
@@ -948,6 +969,33 @@ describe('居中详情和原位草稿', () => {
     await settle();
     expect(document.querySelector('textarea')).toBeNull();
     expect(document.querySelector('.detail-question-title')?.textContent).toBe('另一道题');
+  });
+
+  it('从账号卡退出时先确认草稿，继续编辑保留会话及输入', async () => {
+    const account = mount(SessionActions, { global: { plugins: [router] } });
+    try {
+      await click(q.title);
+      await click('编辑题目标题');
+      const field = document.querySelector<HTMLTextAreaElement>('textarea')!;
+      await input(field, '待确认的草稿');
+
+      const logout = account.get('button[aria-label="退出登录"]');
+      await logout.trigger('click');
+      await settle();
+      await click('继续编辑');
+      expect(router.currentRoute.value.params.id).toBe(q.id);
+      expect(identity.value?.role).toBe('admin');
+      expect(field.value).toBe('待确认的草稿');
+
+      await logout.trigger('click');
+      await settle();
+      await click('放弃修改');
+      expect(router.currentRoute.value.path).toBe('/login');
+      expect(identity.value).toBeNull();
+      expect(cloud.edit).not.toHaveBeenCalled();
+    } finally {
+      account.unmount();
+    }
   });
 
   it('单个居中对话框直接呈现原文，不重复标题，HTML按字面展示', async () => {

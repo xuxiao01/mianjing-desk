@@ -2,4 +2,6 @@ node_modules
 dist
 coverage
 .release
+macos/.build
+macos/.swiftpm
 pnpm-lock.yaml

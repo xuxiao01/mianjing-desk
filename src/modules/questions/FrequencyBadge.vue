@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { frequencyBand } from './frequency';
-defineProps<{ count: number }>();
+defineProps<{ count: number; label?: string }>();
 </script>
 <template>
-  <span class="frequency-badge" :class="frequencyBand(count)" :aria-label="`出现 ${count} 次`">{{
-    count
-  }}</span>
+  <span
+    class="frequency-badge"
+    :class="frequencyBand(count)"
+    :aria-label="label || `出现 ${count} 次`"
+    >{{ count }}</span
+  >
 </template>
 <style scoped>
 .frequency-badge {
