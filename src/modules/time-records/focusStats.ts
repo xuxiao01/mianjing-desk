@@ -1,0 +1,130 @@
+import { minuteMs, type FocusRecord, type TomatoGrade } from './focusModel';
+
+export type FocusCalendarPeriod = 'week' | 'month' | 'year';
+export type FocusGranularity = 'day' | 'month';
+
+export interface FocusRange {
+  start: number;
+  end: number;
+}
+
+export interface FocusTotals {
+  elapsedMs: number;
+  count: number;
+  counts: Record<TomatoGrade, number>;
+}
+
+export interface FocusBucket extends FocusTotals {
+  start: number;
+}
+
+export function localDay(timestamp: number): number {
+  const date = new Date(timestamp);
+  return date.setHours(0, 0, 0, 0);
+}
+
+export function shiftLocalDay(timestamp: number, days: number): number {
+  const date = new Date(timestamp);
+  date.setDate(date.getDate() + days);
+  return localDay(date.getTime());
+}
+
+function startOfMonth(timestamp: number, offset = 0): number {
+  const date = new Date(timestamp);
+  return localDay(date.setMonth(date.getMonth() + offset, 1));
+}
+
+export function calendarFocusRange(
+  timestamp: number,
+  period: FocusCalendarPeriod,
+  offset = 0,
+): FocusRange {
+  const date = new Date(timestamp);
+  if (period === 'week') {
+    const daysSinceMonday = (date.getDay() + 6) % 7;
+    const start = shiftLocalDay(timestamp, offset * 7 - daysSinceMonday);
+    return { start, end: shiftLocalDay(start, 7) };
+  }
+  if (period === 'month') {
+    return { start: startOfMonth(timestamp, offset), end: startOfMonth(timestamp, offset + 1) };
+  }
+  const year = date.getFullYear() + offset;
+  return {
+    start: localDay(date.setFullYear(year, 0, 1)),
+    end: localDay(date.setFullYear(year + 1, 0, 1)),
+  };
+}
+
+export function dateFocusRange(from: number, to = from): FocusRange {
+  return { start: localDay(Math.min(from, to)), end: shiftLocalDay(Math.max(from, to), 1) };
+}
+
+export function dateFocusGranularity(range: FocusRange): FocusGranularity {
+  return range.end > shiftLocalDay(range.start, 31) ? 'month' : 'day';
+}
+
+function emptyTotals(): FocusTotals {
+  return { elapsedMs: 0, count: 0, counts: { regular: 0, silver: 0, gold: 0 } };
+}
+
+function addRecord(totals: FocusTotals, record: FocusRecord) {
+  totals.elapsedMs += record.elapsedMs;
+  if (record.reward) {
+    totals.count += record.reward.count;
+    totals.counts[record.reward.grade] += record.reward.count;
+  }
+}
+
+export function summarizeFocus(records: readonly FocusRecord[], range: FocusRange): FocusTotals {
+  const totals = emptyTotals();
+  for (const record of records) {
+    if (record.endedAt >= range.start && record.endedAt < range.end) addRecord(totals, record);
+  }
+  return totals;
+}
+
+export function focusTrend(
+  records: readonly FocusRecord[],
+  range: FocusRange,
+  granularity: FocusGranularity,
+): FocusBucket[] {
+  const monthly = granularity === 'month';
+  const buckets = new Map<number, FocusBucket>();
+  const first = monthly ? startOfMonth(range.start) : range.start;
+  for (
+    let start = first;
+    start < range.end;
+    start = monthly ? startOfMonth(start, 1) : shiftLocalDay(start, 1)
+  ) {
+    buckets.set(start, { start, ...emptyTotals() });
+  }
+  for (const record of records) {
+    if (record.endedAt < range.start || record.endedAt >= range.end) continue;
+    const start = monthly ? startOfMonth(record.endedAt) : localDay(record.endedAt);
+    const bucket = buckets.get(start);
+    if (bucket) addRecord(bucket, record);
+  }
+  return [...buckets.values()];
+}
+
+export function focusDurationParts(elapsedMs: number) {
+  const minutes = Math.floor(elapsedMs / minuteMs);
+  const hours = Math.floor(minutes / 60);
+  if (hours) {
+    const remaining = minutes % 60;
+    return remaining
+      ? [
+          { value: hours, unit: '小时' },
+          { value: remaining, unit: '分钟' },
+        ]
+      : [{ value: hours, unit: '小时' }];
+  }
+  if (minutes || !elapsedMs) return [{ value: minutes, unit: '分钟' }];
+  return [{ value: Math.floor(elapsedMs / 1000), unit: '秒' }];
+}
+
+export function formatFocusDuration(elapsedMs: number): string {
+  return focusDurationParts(elapsedMs)
+    .map(({ value, unit }) => `${value} ${unit}`)
+    .join(' ');
+}

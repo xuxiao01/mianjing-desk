@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next';
-import CompanyLabel from '@/shared/components/CompanyLabel.vue';
-import type { FilterChip, FilterChipKey } from './filterModel';
-defineProps<{ chips: FilterChip[] }>();
-const emit = defineEmits<{ edit: [key: FilterChipKey]; remove: [key: FilterChipKey]; clear: [] }>();
+import type { ListFilterChip } from './listFilterTypes';
+defineProps<{ chips: readonly ListFilterChip[] }>();
+const emit = defineEmits<{ edit: [key: string]; remove: [key: string]; clear: [] }>();
 </script>
 <template>
   <div v-if="chips.length" class="filter-condition-row" aria-label="已选筛选条件">
@@ -16,9 +15,10 @@ const emit = defineEmits<{ edit: [key: FilterChipKey]; remove: [key: FilterChipK
           :title="chip.label + '：' + chip.value"
           @click="emit('edit', chip.key)"
         >
-          <span>{{ chip.label }}：</span
-          ><CompanyLabel v-if="chip.key === 'company'" :name="chip.value" />
-          <span v-else class="filter-chip-value">{{ chip.value }}</span>
+          <span>{{ chip.label }}：</span>
+          <slot name="value" :chip="chip">
+            <span class="filter-chip-value">{{ chip.value }}</span>
+          </slot>
         </button>
         <button
           type="button"
@@ -81,7 +81,7 @@ const emit = defineEmits<{ edit: [key: FilterChipKey]; remove: [key: FilterChipK
   font-size: 12px;
   line-height: 18px;
 }
-.filter-chip-value {
+.filter-chip-edit :deep(.filter-chip-value) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

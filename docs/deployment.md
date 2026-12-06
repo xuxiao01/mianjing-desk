@@ -10,7 +10,7 @@
 - `.env.production` 设置 `VITE_APP_BASE=/mianjing/` 和 `VITE_DATA_SOURCE=api`。`pnpm build` 的产物只适用于该子路径；其他部署前缀需同时调整该变量与 Nginx。
 - Router、图标和沉浸链接使用同一基础路径。线上刷新题库、沉浸页、详情和数据管理均由 Nginx 回退至应用入口。
 - `VITE_API_BASE_URL` 为同源 `/api`；发布前确认 `/api/mianjing` 路由及管理员／游客认证已可用。
-- 新版本使用服务器数据，只新增面经专属 Token 存储。旧本地业务数据不上传、不删除，也不提供导入或重置；重新部署不会清理浏览器原有数据。
+- 管理员的做题本、任务和已结束的专注记录保存在服务器。游客继续使用当前浏览器的旧数据。进行中计时和待保存记录留在当前标签页。
 
 ## GitHub Actions
 
@@ -91,4 +91,4 @@ runuser -u mianjing-deploy -- python3 /usr/local/libexec/mianjing-deploy-release
 
 ## 后端发布门禁
 
-`python3 scripts/check_backend.py` 检查公开就绪接口（apiVersion=1、有效提交 SHA）、游客认证、只读身份和题库／公司读取。它不记录 Token，不写业务数据。门禁在下载产物后、上传及切换前执行。独立后端通过 `/api/mianjing/` 访问，管理员登录继续使用 `/api/auth/login`，现有共享 API 和脚本进程不需重启。
+`python3 scripts/check_backend.py` 检查公开就绪接口（apiVersion=1、personal-data-v1、有效提交 SHA）、游客认证、只读身份和题库／公司读取。它不记录 Token，不写业务数据。门禁在下载产物后、上传及切换前执行。独立后端通过 `/api/mianjing/` 访问，管理员登录继续使用 `/api/auth/login`，现有共享 API 和脚本进程不需重启。

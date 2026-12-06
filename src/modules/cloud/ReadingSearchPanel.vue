@@ -111,7 +111,8 @@ function panelKey(event: KeyboardEvent) {
     close();
   } else if (
     event.key === 'Enter' &&
-    (event.target as HTMLElement).closest('.reading-panel-search')
+    event.target instanceof HTMLInputElement &&
+    event.target.closest('.reading-panel-search')
   ) {
     event.preventDefault();
     close();

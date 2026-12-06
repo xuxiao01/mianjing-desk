@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { BookOpen, Settings2, Menu, X } from 'lucide-vue-next';
+import { BookOpen, History, NotebookPen, Settings, Settings2, Menu, X } from 'lucide-vue-next';
 
 const route = useRoute();
 const mobileOpen = ref(false);
@@ -10,7 +10,10 @@ import { canEdit } from '@/modules/auth/session';
 import SessionActions from '@/modules/auth/SessionActions.vue';
 const links = computed(() => [
   { to: '/questions', label: '我的题库', icon: BookOpen },
+  { to: '/notebooks', label: '算法做题本', icon: NotebookPen },
+  { to: '/time-records', label: '时间记录', icon: History },
   ...(canEdit.value ? [{ to: '/settings', label: '数据管理', icon: Settings2 }] : []),
+  { to: '/preferences', label: '设置', icon: Settings },
 ]);
 </script>
 
@@ -39,7 +42,7 @@ const links = computed(() => [
           <span>{{ link.label }}</span>
         </RouterLink>
       </nav>
-      <SessionActions style="margin: auto 20px 24px" />
+      <SessionActions class="sidebar-session" />
     </aside>
     <main class="main-shell">
       <header class="mobile-topbar">
@@ -58,3 +61,14 @@ const links = computed(() => [
     </main>
   </div>
 </template>
+
+<style scoped>
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.sidebar-session {
+  flex-shrink: 0;
+  margin-block-start: auto;
+}
+</style>

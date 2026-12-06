@@ -5,6 +5,8 @@ import { NButton } from 'naive-ui';
 import { Settings2 } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import DataState from '@/shared/components/DataState.vue';
+import { canEdit } from '@/modules/auth/session';
+import NotebookProblemTypes from '@/modules/notebooks/NotebookProblemTypes.vue';
 import CompanyCatalogManager from './CompanyCatalogManager.vue';
 import { cloud } from './api';
 import { useCatalog } from './queries';
@@ -41,7 +43,9 @@ const catalog = useCatalog();
           ><template #icon><Settings2 :size="16" /></template>管理公司标签</NButton
         >
       </section></DataState
-    ><CompanyCatalogManager v-if="managing" @close="managing = false" />
+    >
+    <NotebookProblemTypes v-if="canEdit" />
+    <CompanyCatalogManager v-if="managing" @close="managing = false" />
   </div>
 </template>
 <style scoped>

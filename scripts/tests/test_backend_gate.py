@@ -14,12 +14,18 @@ class GateTests(unittest.TestCase):
         return [io.BytesIO(json.dumps({'success':True,'data':value}).encode()) for value in values]
 
     def test_ready_contract_and_guest_read_only(self):
-        with patch('urllib.request.urlopen',side_effect=self.responses({'status':'ready','apiVersion':1,'commit':'a'*40})) as fetch:
+        with patch('urllib.request.urlopen',side_effect=self.responses({'status':'ready','apiVersion':1,'commit':'a'*40,'capabilities':['personal-data-v1']})) as fetch:
             check_backend()
             self.assertEqual(fetch.call_count,5)
             self.assertEqual(fetch.call_args_list[2].args[0].get_header('Authorization'),'Bearer test-only-token')
 
     def test_incompatible_backend_stops_before_guest_or_publish(self):
         with patch('urllib.request.urlopen',side_effect=self.responses({'status':'ready','apiVersion':2,'commit':'a'*40})) as fetch:
+            with self.assertRaises(RuntimeError):check_backend()
+            self.assertEqual(fetch.call_count,1)
+
+    def test_missing_personal_data_stops_before_publish(self):
+        health={'status':'ready','apiVersion':1,'commit':'a'*40}
+        with patch('urllib.request.urlopen',side_effect=self.responses(health)) as fetch:
             with self.assertRaises(RuntimeError):check_backend()
             self.assertEqual(fetch.call_count,1)
