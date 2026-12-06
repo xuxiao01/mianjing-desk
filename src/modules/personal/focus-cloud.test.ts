@@ -7,7 +7,7 @@ import { ApiError } from '@/shared/api/http';
 import { personalApi } from './api';
 import { saveFocusRecord } from '@/modules/time-records/focusStorage';
 import { useFocusClock, useFocusTimer } from '@/modules/time-records/useFocusTimer';
-import type { FocusRecord } from '@/modules/time-records/focusModel';
+import { minuteMs, type FocusRecord } from '@/modules/time-records/focusModel';
 
 const cloudSessionKey = 'mianjing.focus-session.cloud.v1.2';
 const localSessionKey = 'mianjing.focus-session.v1';
@@ -55,11 +55,15 @@ afterEach(() => {
 });
 
 describe('专注记录按身份保存', () => {
-  it('暂停不发写请求，失败留存本轮，同一 UUID 重试后只刷新云端', async () => {
+  it('确认用时后才保存，失败刷新后以同一 UUID 和用时重试', async () => {
     const read = vi.spyOn(personalApi, 'records').mockResolvedValue([]);
-    const save = vi
-      .spyOn(personalApi, 'saveRecord')
-      .mockRejectedValueOnce(new ApiError('网络失败', 0));
+    let rejectSave!: (reason: Error) => void;
+    const save = vi.spyOn(personalApi, 'saveRecord').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSave = reject;
+        }),
+    );
     const timer = openClock();
     await flushPromises();
 
@@ -71,30 +75,40 @@ describe('专注记录按身份保存', () => {
     expect(save).not.toHaveBeenCalled();
     expect(timer.time.value).toBe('00:00:03');
     timer.endRound();
-    await flushPromises();
+    timer.setReviewDuration({ minutes: '26', seconds: '0' });
+    expect(save).not.toHaveBeenCalled();
 
     const id = timer.session.value.pending?.id;
     const input = {
       openedAt,
       endedAt: Date.now(),
-      elapsedMs: 3000,
+      elapsedMs: 26 * minuteMs,
       mode: 'count-up',
       status: 'completed',
     } as const;
     expect(id).toBeTruthy();
+    const submitted = timer.retrySave();
+    await timer.retrySave();
+    expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenNthCalledWith(1, id, input);
+    rejectSave(new ApiError('网络失败', 0));
+    await submitted;
     expect(timer.saveError.value).toContain('本轮用时已保留');
     expect(JSON.parse(sessionStorage.getItem(cloudSessionKey)!).pending.id).toBe(id);
     expect(sessionStorage.getItem(localSessionKey)).toBeNull();
 
-    const saved: FocusRecord = { id: id!, ...input, reward: { grade: 'regular', count: 0.5 } };
+    wrapper?.unmount();
+    const restored = openClock();
+    restored.setReviewDuration({ minutes: '30' });
+    expect(restored.durationDraft.value?.minutes).toBe('26');
+    const saved: FocusRecord = { id: id!, ...input, reward: { grade: 'silver', count: 1 } };
     read.mockResolvedValue([saved]);
     save.mockResolvedValueOnce(saved);
-    await timer.retrySave();
+    await restored.retrySave();
     await flushPromises();
     expect(save).toHaveBeenNthCalledWith(2, id, input);
-    expect(timer.records.value).toEqual([saved]);
-    expect(timer.session.value.pending).toBeNull();
+    expect(restored.records.value).toEqual([saved]);
+    expect(restored.session.value.pending).toBeNull();
     expect(localStorage.length).toBe(0);
   });
 
@@ -124,12 +138,13 @@ describe('专注记录按身份保存', () => {
     advance(2000);
     timer.endRound();
     const pending = timer.session.value.pending!;
+    const submitted = timer.retrySave();
     expect(timer.saving.value).toBe(true);
     identity.value = guest;
     expect(timer.records.value).toEqual([local]);
     expect(timer.session.value.pending).toBeNull();
     resolveSave(pending);
-    await flushPromises();
+    await submitted;
     expect(timer.records.value).toEqual([local]);
     expect(timer.lastRecord.value).toBeNull();
     expect(JSON.parse(sessionStorage.getItem(cloudSessionKey)!).pending.id).toBe(pending.id);

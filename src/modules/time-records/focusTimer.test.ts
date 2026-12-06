@@ -79,6 +79,8 @@ describe('专注计时与学习记录', () => {
     advance(13 * minuteMs);
     timer.endRound();
     timer.endRound();
+    expect(timer.records.value).toHaveLength(0);
+    await timer.retrySave();
     expect(timer.records.value).toHaveLength(1);
     expect(timer.records.value[0]).toMatchObject({
       mode: 'count-up',
@@ -124,13 +126,14 @@ describe('专注计时与学习记录', () => {
     expect(timer.records.value).toEqual([saved]);
   });
 
-  it('提前结束倒计时只记录实际用时', async () => {
+  it('提前结束倒计时确认用时后保存，不补发番茄', async () => {
     const timer = await openClock();
     timer.setMode('countdown');
     timer.setMinutes(50);
     timer.toggle();
     advance(28 * minuteMs + 25_000);
     timer.endRound();
+    await timer.retrySave();
     expect(timer.records.value[0]).toMatchObject({
       elapsedMs: 28 * minuteMs + 25_000,
       status: 'ended-early',
@@ -159,6 +162,7 @@ describe('专注计时与学习记录', () => {
     timer = await reloadClock();
     expect(timer.session.value.round?.id).toBe(id);
     timer.endRound();
+    await timer.retrySave();
     expect(timer.records.value[0]).toMatchObject({ id, openedAt: null, elapsedMs: 99_000 });
     timer = await reloadClock();
     expect(timer.session.value.round).toBeNull();
@@ -181,6 +185,7 @@ describe('专注计时与学习记录', () => {
     timer.toggle(task);
     advance(25 * minuteMs);
     timer.endRound();
+    await timer.retrySave();
     const pending = timer.session.value.pending;
     expect(pending?.reward).toEqual({ grade: 'regular', count: 1 });
     expect(pending?.task).toEqual(task);
@@ -202,6 +207,7 @@ describe('专注计时与学习记录', () => {
     advance(25 * minuteMs);
     const beforeSave = sessionStorage.getItem(sessionKey)!;
     timer.endRound();
+    await timer.retrySave();
     sessionStorage.setItem(sessionKey, beforeSave);
 
     const restored = await reloadClock();
@@ -215,6 +221,7 @@ describe('专注计时与学习记录', () => {
     advance(25 * minuteMs);
     const activeSession = sessionStorage.getItem(sessionKey)!;
     timer.endRound();
+    await timer.retrySave();
     const record = timer.records.value[0]!;
     const pendingSession = JSON.stringify({ ...timer.session.value, pending: record });
 
@@ -242,6 +249,7 @@ describe('专注计时与学习记录', () => {
     timer.toggle();
     advance(25 * minuteMs);
     timer.endRound();
+    await timer.retrySave();
     const record = timer.records.value[0]!;
     timer.toggle();
     const round = timer.session.value.round;

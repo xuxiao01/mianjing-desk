@@ -4,9 +4,13 @@ import {
   isFocusMinutes,
   isFocusTaskSnapshot,
   tomatoGrades,
+  type FocusAllocation,
+  type FocusAllocationDraft,
+  type FocusDurationDraft,
   type FocusRecord,
   type FocusRound,
   type FocusSession,
+  type FocusTaskSnapshot,
   type TomatoReward,
 } from './focusModel';
 
@@ -39,7 +43,21 @@ function isTimestampOrNull(value: unknown): value is number | null {
   return value === null || isTimestamp(value);
 }
 
-function isRound(value: unknown): value is FocusRound {
+function uniqueTasks(value: unknown): value is FocusTaskSnapshot[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    value.every(isFocusTaskSnapshot) &&
+    new Set(value.map(({ id }) => id)).size === value.length
+  );
+}
+
+function isFocusAllocation(task: FocusTaskSnapshot): task is FocusAllocation {
+  const { percent } = task as Partial<FocusAllocation>;
+  return typeof percent === 'number' && Number.isInteger(percent) && percent >= 0 && percent <= 100;
+}
+
+function isFocusRound(value: unknown): value is FocusRound {
   const round = value as Partial<FocusRound> | null;
   return (
     !!round &&
@@ -47,7 +65,8 @@ function isRound(value: unknown): value is FocusRound {
     round.id.length > 0 &&
     isMs(round.elapsedMs) &&
     isTimestampOrNull(round.openedAt) &&
-    isTimestampOrNull(round.runningSince)
+    isTimestampOrNull(round.runningSince) &&
+    (round.tasks === undefined || uniqueTasks(round.tasks))
   );
 }
 
@@ -60,7 +79,7 @@ function isReward(value: unknown): value is TomatoReward {
   );
 }
 
-function isRecord(value: unknown): value is FocusRecord {
+function isFocusRecord(value: unknown): value is FocusRecord {
   const record = value as Partial<FocusRecord> | null;
   return (
     !!record &&
@@ -71,9 +90,42 @@ function isRecord(value: unknown): value is FocusRecord {
     isTimestamp(record.endedAt) &&
     isMs(record.elapsedMs) &&
     record.elapsedMs > 0 &&
+    (record.allocations === undefined ||
+      (uniqueTasks(record.allocations) &&
+        record.allocations.every(isFocusAllocation) &&
+        record.allocations.reduce((sum, { percent }) => sum + percent, 0) === 100)) &&
     ((record.status === 'completed' && isReward(record.reward)) ||
       (record.status === 'ended-early' && record.mode === 'countdown' && record.reward === null))
   );
+}
+
+function taskIds(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0))]
+    : [];
+}
+
+function readAllocationDraft(value: unknown, pending: FocusRecord): FocusAllocationDraft {
+  const draft = value as Partial<FocusAllocationDraft> | null;
+  return {
+    open: draft?.open !== false,
+    fixedTaskIds: taskIds(draft?.fixedTaskIds).filter((id) =>
+      pending.allocations?.some((task) => task.id === id),
+    ),
+  };
+}
+
+function readDurationDraft(
+  value: unknown,
+  hasAllocations: boolean,
+): FocusDurationDraft | undefined {
+  const draft = value as Partial<FocusDurationDraft> | null;
+  if (typeof draft?.minutes !== 'string' || typeof draft.seconds !== 'string') return undefined;
+  return {
+    minutes: draft.minutes,
+    seconds: draft.seconds,
+    ...(!hasAllocations && { open: draft.open !== false }),
+  };
 }
 
 function validateTask<T extends FocusRound | FocusRecord>(entry: T): T {
@@ -109,13 +161,24 @@ export function readFocusSession(owner?: number): FocusSession {
     if (raw !== null) {
       const saved = parseObject(raw);
       if (!saved) return initial;
-      const pending = isRecord(saved.pending) ? validateTask(saved.pending) : null;
+      const pending = isFocusRecord(saved.pending) ? validateTask(saved.pending) : null;
       return {
         mode: saved.mode === 'countdown' ? 'countdown' : 'count-up',
         minutes: isFocusMinutes(saved.minutes) ? saved.minutes : initial.minutes,
-        round: !pending && isRound(saved.round) ? validateTask(saved.round) : null,
+        round: !pending && isFocusRound(saved.round) ? validateTask(saved.round) : null,
         pending,
         selectedTaskId: typeof saved.selectedTaskId === 'string' ? saved.selectedTaskId : undefined,
+        ...(saved.taskMode === 'multi' && { taskMode: 'multi' }),
+        ...(saved.selectedTaskIds !== undefined && {
+          selectedTaskIds: taskIds(saved.selectedTaskIds),
+        }),
+        ...(pending?.allocations && {
+          allocationDraft: readAllocationDraft(saved.allocationDraft, pending),
+        }),
+        ...(pending && {
+          durationDraft: readDurationDraft(saved.durationDraft, !!pending.allocations),
+          ...(saved.submitted === true && { submitted: true }),
+        }),
       };
     }
 
@@ -142,7 +205,7 @@ export function readFocusRecord(id: string): StoredFocusRecord | null {
   const raw = localStorage.getItem(focusRecordPrefix + id);
   if (raw === deletedFocusRecord) return deletedFocusRecord;
   const record = parseObject(raw);
-  return isRecord(record) && record.id === id ? validateTask(record) : null;
+  return isFocusRecord(record) && record.id === id ? validateTask(record) : null;
 }
 
 export function saveFocusRecord(record: FocusRecord): StoredFocusRecord {

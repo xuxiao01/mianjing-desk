@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NButton, NDatePicker } from 'naive-ui';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
@@ -20,10 +19,8 @@ import {
   type FocusCalendarPeriod,
   type FocusRange,
 } from './focusStats';
-import { createDemoFocusRecords } from './focusStatsDemo';
 import { useFocusTimer } from './useFocusTimer';
 
-const route = useRoute();
 const { records, now, readFailed, loadingRecords, reloadRecords, wakeClock } = useFocusTimer();
 const statsConfig = {
   periods: [
@@ -53,11 +50,6 @@ const selectedDay = computed(() => pickedDay.value ?? today.value);
 const selectedDates = computed<[number, number]>(
   () => pickedRange.value ?? [selectedDay.value, selectedDay.value],
 );
-const isDemo = computed(() => import.meta.env.DEV && route.query.demo === '1');
-const demoRecords = import.meta.env.DEV
-  ? computed(() => createDemoFocusRecords(today.value))
-  : undefined;
-const source = computed(() => (isDemo.value && demoRecords ? demoRecords.value : records.value));
 const weeklyRange = computed(() => calendarFocusRange(today.value, 'week'));
 const range = computed(() =>
   period.value === 'date'
@@ -70,21 +62,14 @@ const granularity = computed(() => {
   if (period.value === 'year') return 'month';
   return period.value === 'date' ? dateFocusGranularity(range.value) : 'day';
 });
-const weekly = computed(() => summarizeFocus(source.value, weeklyRange.value));
+const weekly = computed(() => summarizeFocus(records.value, weeklyRange.value));
 const weeklyTime = computed(() => focusDurationParts(weekly.value.elapsedMs));
-const selected = computed(() => summarizeFocus(source.value, range.value));
-const buckets = computed(() => focusTrend(source.value, range.value, granularity.value));
-
-watch(
-  isDemo,
-  (demo) => {
-    if (!demo) reloadRecords();
-  },
-  { immediate: true },
-);
+const selected = computed(() => summarizeFocus(records.value, range.value));
+const buckets = computed(() => focusTrend(records.value, range.value, granularity.value));
 
 let dayRefresh: number | undefined;
 onMounted(() => {
+  reloadRecords();
   wakeClock();
   dayRefresh = window.setInterval(wakeClock, minuteMs);
 });
@@ -129,18 +114,11 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
     </RouterLink>
   </PageHeading>
 
-  <div v-if="isDemo" class="demo-strip">
-    <span><strong>示例数据</strong> · 用于预览统计效果</span>
-    <RouterLink to="/time-records/stats">查看真实数据</RouterLink>
-  </div>
-
-  <div v-if="readFailed && !isDemo" class="stats-card stats-state">
+  <div v-if="readFailed" class="stats-card stats-state">
     <p role="status">暂时无法读取学习记录。</p>
     <NButton size="small" @click="reloadRecords">重试读取</NButton>
   </div>
-  <p v-else-if="loadingRecords && !isDemo" class="stats-card stats-state" role="status">
-    正在读取学习记录…
-  </p>
+  <p v-else-if="loadingRecords" class="stats-card stats-state" role="status">正在读取学习记录…</p>
   <template v-else>
     <section class="stats-card weekly-card" aria-labelledby="weekly-heading">
       <header class="stats-header">
@@ -292,29 +270,6 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-}
-.demo-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 12px;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 13px;
-}
-.demo-strip strong,
-.demo-strip a {
-  color: var(--heading);
-}
-.demo-strip a {
-  padding: 4px 0;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .stats-header {
   display: flex;

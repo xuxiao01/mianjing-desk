@@ -8,7 +8,6 @@ import {
   formatFocusDuration,
   summarizeFocus,
 } from './focusStats';
-import { createDemoFocusRecords } from './focusStatsDemo';
 
 function day(year: number, month: number, date: number, hour = 0): number {
   return new Date(year, month - 1, date, hour).getTime();
@@ -80,21 +79,4 @@ describe('统计日期口径', () => {
       [day(2027, 1, 1), 1],
     ]);
   });
-});
-
-it('示例覆盖近 14 个月、半枚、三个等级和提前结束，且存在空白日期', () => {
-  const today = day(2026, 12, 5);
-  const records = createDemoFocusRecords(today);
-  for (let offset = -13; offset <= 0; offset++) {
-    expect(
-      summarizeFocus(records, calendarFocusRange(today, 'month', offset)).count,
-    ).toBeGreaterThan(0);
-  }
-  expect(new Set(records.map((record) => record.reward?.grade))).toEqual(
-    new Set(['regular', 'silver', 'gold', undefined]),
-  );
-  expect(records.some((record) => record.reward?.count === 0.5)).toBe(true);
-  expect(focusTrend(records, calendarFocusRange(today, 'week'), 'day')).toEqual(
-    expect.arrayContaining([expect.objectContaining({ elapsedMs: 0 })]),
-  );
 });

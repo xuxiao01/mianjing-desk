@@ -6,15 +6,25 @@ import { personalApi, personalKeys } from '@/modules/personal/api';
 import { personalScope, requirePersonalScope } from '@/modules/personal/access';
 import { ApiError } from '@/shared/api/http';
 import {
+  averageFocusShares,
+  changeFocusShare,
+  remainingFocusShare,
+  splitByWeight,
+} from './focusAllocation';
+import {
+  draftFocusDuration,
   elapsedAt,
   formatClock,
   isFocusMinutes,
   minuteMs,
+  resolveFocusDuration,
   tomatoFor,
+  type FocusDurationDraft,
   type FocusMode,
   type FocusRecord,
   type FocusRound,
   type FocusSession,
+  type FocusTaskMode,
   type FocusTaskSnapshot,
 } from './focusModel';
 import {
@@ -49,6 +59,38 @@ const roundTask = computed<FocusTaskSnapshot | undefined>(() => {
   const task = session.value.round?.task ?? session.value.pending?.task;
   return task?.id ? { id: task.id, title: task.title } : undefined;
 });
+const roundTasks = computed(() => {
+  const { round, pending } = session.value;
+  return round?.tasks ?? pending?.allocations ?? (roundTask.value ? [roundTask.value] : []);
+});
+const allocations = computed(() => session.value.pending?.allocations ?? []);
+const allocationDraft = computed(() => session.value.allocationDraft);
+const durationDraft = computed(() => session.value.durationDraft);
+const reviewOpen = computed(
+  () => allocationDraft.value?.open ?? durationDraft.value?.open ?? false,
+);
+const reviewLocked = computed(() => saving.value || !!session.value.submitted);
+const reviewRecord = computed(() => {
+  const pending = session.value.pending;
+  if (!pending || !durationDraft.value || session.value.submitted) return pending;
+  const elapsedMs = resolveFocusDuration(durationDraft.value, pending.elapsedMs);
+  if (elapsedMs === null) return null;
+  return {
+    ...pending,
+    elapsedMs,
+    reward: pending.status === 'completed' ? tomatoFor(elapsedMs) : null,
+  };
+});
+const percentages = computed(() => allocations.value.map(({ percent }) => percent));
+const fixedShares = computed(() => {
+  const ids = allocationDraft.value?.fixedTaskIds ?? [];
+  return new Set(ids.map((id) => allocations.value.findIndex((task) => task.id === id)));
+});
+const remainingShare = computed(() => remainingFocusShare(percentages.value, fixedShares.value));
+const adjustableShares = computed(() => allocations.value.length - fixedShares.value.size);
+const canAdjustShares = computed(
+  () => !reviewLocked.value && adjustableShares.value > 1 && remainingShare.value > 0,
+);
 const targetMs = computed(() => session.value.minutes * minuteMs);
 const currentElapsed = computed(() => {
   const { round, pending } = session.value;
@@ -95,17 +137,28 @@ async function removeRecord(id: string) {
   await queryClient.invalidateQueries({ queryKey: personalKeys.records(scope) });
 }
 
+function clearPending() {
+  updateSession({
+    round: null,
+    pending: null,
+    allocationDraft: undefined,
+    durationDraft: undefined,
+    submitted: undefined,
+  });
+}
+
 function acceptSavedRecord(record: FocusRecord | typeof deletedFocusRecord) {
-  updateSession({ round: null, pending: null });
+  clearPending();
   lastRecord.value = record === deletedFocusRecord ? null : record;
   if (personalScope.value === 'local') reloadLocalRecords();
 }
 
 async function retrySave() {
-  const record = session.value.pending;
+  const record = reviewRecord.value;
   const scope = personalScope.value;
   if (!record || scope === null || saving.value) return;
   saveError.value = '';
+  if (!session.value.submitted) updateSession({ pending: record, submitted: true });
 
   if (scope === 'local') {
     try {
@@ -128,6 +181,7 @@ async function retrySave() {
       mode: record.mode,
       status: record.status,
       ...(record.task?.id && { task: { id: record.task.id, title: record.task.title } }),
+      ...(record.allocations && { allocations: record.allocations }),
     });
     if (!isCurrent()) return;
     acceptSavedRecord(saved);
@@ -148,8 +202,66 @@ async function retrySave() {
 
 function discardPending() {
   if (!session.value.pending || saving.value) return;
-  updateSession({ pending: null });
+  clearPending();
   saveError.value = '';
+}
+
+function setReviewOpen(open: boolean) {
+  if (saving.value) return;
+  if (allocationDraft.value) {
+    updateSession({ allocationDraft: { ...allocationDraft.value, open } });
+  } else if (durationDraft.value) {
+    updateSession({ durationDraft: { ...durationDraft.value, open } });
+  }
+}
+
+function setReviewDuration(values: Partial<Pick<FocusDurationDraft, 'minutes' | 'seconds'>>) {
+  if (!durationDraft.value || reviewLocked.value) return;
+  updateSession({ durationDraft: { ...durationDraft.value, ...values } });
+}
+
+function changePercent(index: number, value: number, weights?: readonly number[]) {
+  const current = percentages.value;
+  if (!canAdjustShares.value || fixedShares.value.has(index)) return;
+  if (!Number.isInteger(value) || value < 0 || value > remainingShare.value) return;
+  if (current[index] !== undefined && current[index] !== value) {
+    setPercentages(changeFocusShare(current, index, value, fixedShares.value, weights));
+  }
+}
+
+function setPercentages(values: number[]) {
+  const pending = session.value.pending;
+  if (!pending) return;
+  updateSession({
+    pending: {
+      ...pending,
+      allocations: allocations.value.map((task, index) => ({ ...task, percent: values[index] })),
+    },
+  });
+}
+
+function fixShare(index: number) {
+  const draft = allocationDraft.value;
+  const task = allocations.value[index];
+  if (!draft || !task || !canAdjustShares.value || fixedShares.value.has(index)) return false;
+  updateSession({ allocationDraft: { ...draft, fixedTaskIds: [...draft.fixedTaskIds, task.id] } });
+  return true;
+}
+
+function unfixShare(id: string) {
+  const draft = allocationDraft.value;
+  if (!draft || reviewLocked.value) return;
+  updateSession({
+    allocationDraft: {
+      ...draft,
+      fixedTaskIds: draft.fixedTaskIds.filter((taskId) => taskId !== id),
+    },
+  });
+}
+
+function averagePercentages() {
+  if (canAdjustShares.value)
+    setPercentages(averageFocusShares(percentages.value, fixedShares.value));
 }
 
 function finish(
@@ -157,13 +269,25 @@ function finish(
   elapsedMs: number,
   endedAt: number,
   status: FocusRecord['status'],
+  confirmDuration = false,
 ) {
   if (elapsedMs < 1000) {
     updateSession({ round: null });
     return;
   }
+  const tasks = round.tasks;
+  const shares = tasks
+    ? splitByWeight(
+        100,
+        tasks.map(() => 1),
+      )
+    : [];
   updateSession({
     round: null,
+    allocationDraft: tasks ? { open: true, fixedTaskIds: [] } : undefined,
+    durationDraft: confirmDuration
+      ? { ...draftFocusDuration(elapsedMs), ...(!tasks && { open: true }) }
+      : undefined,
     pending: {
       id: round.id,
       mode: session.value.mode,
@@ -173,9 +297,12 @@ function finish(
       status,
       reward: status === 'completed' ? tomatoFor(elapsedMs) : null,
       ...(round.task ? { task: round.task } : {}),
+      ...(tasks && {
+        allocations: tasks.map((task, index) => ({ ...task, percent: shares[index] })),
+      }),
     },
   });
-  void retrySave();
+  if (!tasks && !confirmDuration) void retrySave();
 }
 
 function refreshClock(timestamp = Date.now()) {
@@ -209,7 +336,7 @@ function restoreClock() {
     } catch {
       // A running round can continue while record storage is unavailable.
     }
-  } else if (session.value.pending) {
+  } else if (session.value.pending && !allocationDraft.value && !durationDraft.value) {
     void retrySave();
   }
   wakeClock();
@@ -266,13 +393,26 @@ function selectTask(id: string) {
   if (!locked.value) updateSession({ selectedTaskId: id || undefined });
 }
 
-function toggle(task?: FocusTaskSnapshot) {
+function setTaskMode(taskMode: FocusTaskMode) {
+  if (!locked.value) updateSession({ taskMode });
+}
+
+function selectTasks(selectedTaskIds: string[]) {
+  if (!locked.value) updateSession({ selectedTaskIds });
+}
+
+function toggle(task?: FocusTaskSnapshot, selected: FocusTaskSnapshot[] = []) {
   if (personalScope.value === null) return;
   const timestamp = Date.now();
   const wasActive = !!session.value.round;
   refreshClock(timestamp);
   if (!wasActive) {
     if (locked.value) return;
+    const multi = session.value.taskMode === 'multi';
+    const tasks = multi
+      ? [...new Map(selected.map(({ id, title }) => [id, { id, title }])).values()]
+      : [];
+    if (multi && tasks.length < 2) return;
     lastRecord.value = null;
     saveError.value = '';
     updateSession({
@@ -281,7 +421,7 @@ function toggle(task?: FocusTaskSnapshot) {
         openedAt: timestamp,
         runningSince: timestamp,
         elapsedMs: 0,
-        ...(task ? { task: { id: task.id, title: task.title } } : {}),
+        ...(multi ? { tasks } : task ? { task: { id: task.id, title: task.title } } : {}),
       },
     });
     return;
@@ -308,6 +448,7 @@ function endRound() {
     elapsedAt(round, timestamp),
     timestamp,
     mode === 'count-up' ? 'completed' : 'ended-early',
+    true,
   );
 }
 
@@ -337,6 +478,7 @@ export function useFocusTimer() {
     running,
     locked,
     roundTask,
+    roundTasks,
     currentElapsed,
     time,
     progress,
@@ -349,10 +491,27 @@ export function useFocusTimer() {
     setMode,
     setMinutes,
     selectTask,
+    setTaskMode,
+    selectTasks,
     toggle,
     endRound,
     retrySave,
     discardPending,
+    allocationDraft,
+    durationDraft,
+    reviewOpen,
+    reviewRecord,
+    reviewLocked,
+    fixedShares,
+    remainingShare,
+    adjustableShares,
+    canAdjustShares,
+    setReviewOpen,
+    setReviewDuration,
+    changePercent,
+    fixShare,
+    unfixShare,
+    averagePercentages,
     reloadRecords,
     removeRecord,
     wakeClock,

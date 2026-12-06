@@ -15,6 +15,7 @@ import FocusTaskRow from './FocusTaskRow.vue';
 import { formatClock, formatStudyTime, minuteMs } from './focusModel';
 import { focusTaskTitleLimit, useFocusTasks, type FocusTask } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
+import { allocationRows, wholeSecondShares } from './focusAllocation';
 
 const {
   tasks,
@@ -28,7 +29,7 @@ const {
 } = useFocusTasks();
 const {
   session,
-  roundTask,
+  roundTasks,
   running,
   currentElapsed,
   records,
@@ -36,6 +37,7 @@ const {
   loadingRecords,
   reloadRecords,
   selectTask,
+  selectTasks,
 } = useFocusTimer();
 const dialog = useDialog();
 const message = useMessage();
@@ -59,11 +61,23 @@ const completed = computed(() =>
 );
 const elapsedByTask = computed(() => {
   const totals = new Map<string, number>();
-  for (const { task, elapsedMs } of records.value) {
-    if (task?.id) totals.set(task.id, (totals.get(task.id) ?? 0) + elapsedMs);
+  let unassignedMs = 0;
+  for (const record of records.value) {
+    if (record.allocations) {
+      for (const row of allocationRows(record)) {
+        totals.set(row.task.id, (totals.get(row.task.id) ?? 0) + row.elapsedMs);
+      }
+    } else if (record.task?.id) {
+      const { id } = record.task;
+      totals.set(id, (totals.get(id) ?? 0) + record.elapsedMs);
+    } else {
+      unassignedMs += record.elapsedMs;
+    }
   }
-  return totals;
+  const amounts = wholeSecondShares([...totals.values(), unassignedMs]);
+  return new Map([...totals.keys()].map((id, index) => [id, amounts[index] * 1000]));
 });
+const roundTaskIds = computed(() => new Set(roundTasks.value.map(({ id }) => id)));
 const roundSeconds = computed(() => Math.floor(currentElapsed.value / 1000));
 const roundNote = computed(() => {
   const status = session.value.pending ? '待保存' : running.value ? '专注中' : '已暂停';
@@ -100,7 +114,7 @@ async function add() {
 }
 
 async function toggleTask(task: FocusTask) {
-  if (task.id === roundTask.value?.id || readFailed.value || saving.value) return;
+  if (roundTaskIds.value.has(task.id) || readFailed.value || saving.value) return;
   saving.value = true;
   error.value = '';
   const complete = task.completedAt === null;
@@ -125,7 +139,7 @@ function restoreDialogFocus() {
 }
 
 function editTask(task: FocusTask, trigger: HTMLButtonElement) {
-  if (renameDraft.value || confirmation || task.id === roundTask.value?.id) return;
+  if (renameDraft.value || confirmation || roundTaskIds.value.has(task.id)) return;
   returnFocus = trigger;
   renameDraft.value = { id: task.id, title: task.title };
   renameError.value = '';
@@ -135,7 +149,7 @@ function editTask(task: FocusTask, trigger: HTMLButtonElement) {
 async function saveName() {
   const task = renameDraft.value;
   if (!task || !renameOpen.value || !task.title.trim() || saving.value) return;
-  if (task.id === roundTask.value?.id) {
+  if (roundTaskIds.value.has(task.id)) {
     renameError.value = '本轮结束后可以改名。';
     return;
   }
@@ -156,7 +170,7 @@ function afterRename() {
 }
 
 function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
-  if (renameDraft.value || confirmation || task.id === roundTask.value?.id) return;
+  if (renameDraft.value || confirmation || roundTaskIds.value.has(task.id)) return;
   returnFocus = trigger;
   confirmation = dialog.warning({
     title: '删除任务？',
@@ -165,7 +179,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
     negativeText: '取消',
     onPositiveClick: async () => {
       if (saving.value) return false;
-      if (task.id === roundTask.value?.id) {
+      if (roundTaskIds.value.has(task.id)) {
         message.error('本轮结束后可以删除任务。');
         return false;
       }
@@ -173,6 +187,8 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
       try {
         if (!(await removeTask(task.id))) message.info('这项任务已不存在。');
         if (session.value.selectedTaskId === task.id) selectTask('');
+        if (session.value.selectedTaskIds?.includes(task.id))
+          selectTasks(session.value.selectedTaskIds.filter((id) => id !== task.id));
         return true;
       } catch {
         message.error('删除任务失败，请重试。');
@@ -240,7 +256,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
           :task="task"
           :saving="saving"
           :duration="durationLabel(task.id)"
-          :round-note="task.id === roundTask?.id ? roundNote : undefined"
+          :round-note="roundTaskIds.has(task.id) ? roundNote : undefined"
           @toggle="toggleTask(task)"
           @rename="editTask(task, $event)"
           @remove="confirmTaskRemoval(task, $event)"
@@ -263,7 +279,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
             :task="task"
             :saving="saving"
             :duration="durationLabel(task.id)"
-            :round-note="task.id === roundTask?.id ? roundNote : undefined"
+            :round-note="roundTaskIds.has(task.id) ? roundNote : undefined"
             @toggle="toggleTask(task)"
             @rename="editTask(task, $event)"
             @remove="confirmTaskRemoval(task, $event)"

@@ -15,7 +15,15 @@ def check_backend(origin='https://xuxiaoapi.online'):
             if result.get('success') is not True:raise RuntimeError('Backend returned failure')
             return result['data']
     health=request('/health')
-    if health.get('status')!='ready' or health.get('apiVersion')!=1 or 'personal-data-v1' not in health.get('capabilities',[]) or not re.fullmatch('[a-f0-9]{40}',health.get('commit','')):raise RuntimeError('Required mianjing API is not ready')
+    capabilities = health.get('capabilities')
+    if (
+        health.get('status') != 'ready'
+        or health.get('apiVersion') != 1
+        or not re.fullmatch('[a-f0-9]{40}', health.get('commit', ''))
+        or not isinstance(capabilities, list)
+        or not all(flag in capabilities for flag in ('personal-data-v1', 'focus-allocations-v1'))
+    ):
+        raise RuntimeError('Required mianjing API is not ready')
     token=request('/auth/guest',body={})['token']
     if request('/me',token)!={'role':'guest','user':None,'isAdmin':False,'canEdit':False}:raise RuntimeError('Guest permissions incorrect')
     request('/questions',token)

@@ -22,11 +22,24 @@ export const router = createRouter({
     {
       path: '/time-records',
       component: () => import('@/modules/time-records/TimeRecordsPage.vue'),
+      beforeEnter: (to) =>
+        to.query.preview === 'multi-task'
+          ? {
+              path: to.path,
+              query: { ...to.query, preview: undefined },
+              hash: to.hash,
+              replace: true,
+            }
+          : undefined,
       meta: { title: '时间记录', localTimeRecords: true },
     },
     {
       path: '/time-records/stats',
       component: () => import('@/modules/time-records/FocusStatsPage.vue'),
+      beforeEnter: (to) =>
+        to.query.demo === '1'
+          ? { path: to.path, query: { ...to.query, demo: undefined }, hash: to.hash, replace: true }
+          : undefined,
       meta: { title: '数据统计', localTimeRecords: true },
     },
     {

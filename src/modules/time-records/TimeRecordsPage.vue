@@ -5,6 +5,7 @@ import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
+import { allocationRows } from './focusAllocation';
 import {
   focusModeLabels,
   formatStudyTime,
@@ -30,7 +31,9 @@ let confirmation: DialogReactive | undefined;
 let deleting = false;
 const pageLength = 20;
 const limit = ref(pageLength);
-const visibleRecords = computed(() => records.value.slice(0, limit.value));
+const visibleRecords = computed(() =>
+  records.value.slice(0, limit.value).map((record) => ({ record, rows: allocationRows(record) })),
+);
 const todayDate = computed(() => localDay(now.value));
 const today = computed(() => {
   const { elapsedMs, count, counts } = summarizeFocus(
@@ -191,7 +194,7 @@ onUnmounted(() => window.clearInterval(dayRefresh));
           </tr>
         </thead>
         <tbody>
-          <tr v-for="record in visibleRecords" :key="record.id">
+          <tr v-for="{ record, rows } in visibleRecords" :key="record.id">
             <td>
               <span class="history-date">{{ dateFormat.format(record.endedAt) }}</span>
               <span class="record-detail">{{ timeRange(record) }}</span>
@@ -204,6 +207,9 @@ onUnmounted(() => window.clearInterval(dayRefresh));
               </span>
               <span v-if="record.task" class="record-detail" :title="record.task.title">
                 任务 · {{ record.task.title }}
+              </span>
+              <span v-for="row in rows" :key="row.task.id" class="record-detail">
+                {{ row.task.title }} · {{ row.duration }}
               </span>
             </td>
             <td>

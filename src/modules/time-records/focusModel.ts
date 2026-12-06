@@ -22,6 +22,19 @@ export interface FocusTaskSnapshot {
   title: string;
 }
 
+export type FocusTaskMode = 'single' | 'multi';
+export type FocusAllocation = FocusTaskSnapshot & { percent: number };
+export interface FocusAllocationDraft {
+  open: boolean;
+  fixedTaskIds: string[];
+}
+
+export interface FocusDurationDraft {
+  minutes: string;
+  seconds: string;
+  open?: boolean;
+}
+
 export interface FocusRecord {
   id: string;
   mode: FocusMode;
@@ -31,6 +44,7 @@ export interface FocusRecord {
   status: 'completed' | 'ended-early';
   reward: TomatoReward | null;
   task?: { id: string | null; title: string };
+  allocations?: FocusAllocation[];
 }
 
 export interface FocusRound {
@@ -39,6 +53,7 @@ export interface FocusRound {
   elapsedMs: number;
   runningSince: number | null;
   task?: FocusTaskSnapshot;
+  tasks?: FocusTaskSnapshot[];
 }
 
 export interface FocusSession {
@@ -47,6 +62,27 @@ export interface FocusSession {
   round: FocusRound | null;
   pending: FocusRecord | null;
   selectedTaskId?: string;
+  taskMode?: FocusTaskMode;
+  selectedTaskIds?: string[];
+  allocationDraft?: FocusAllocationDraft;
+  durationDraft?: FocusDurationDraft;
+  submitted?: true;
+}
+
+export function draftFocusDuration(elapsedMs: number): FocusDurationDraft {
+  return {
+    minutes: String(Math.floor(elapsedMs / minuteMs)),
+    seconds: String(Math.floor(elapsedMs / 1000) % 60),
+  };
+}
+
+export function resolveFocusDuration(draft: FocusDurationDraft, elapsedMs: number) {
+  if (!/^\d+$/.test(draft.minutes) || !/^\d+$/.test(draft.seconds)) return null;
+  const seconds = Number(draft.seconds);
+  const adjustedMs = Number(draft.minutes) * minuteMs + seconds * 1000;
+  if (seconds >= 60 || adjustedMs < 1000 || !Number.isSafeInteger(adjustedMs)) return null;
+  // Keep the measured milliseconds when the displayed whole-second value is unchanged.
+  return adjustedMs === Math.floor(elapsedMs / 1000) * 1000 ? elapsedMs : adjustedMs;
 }
 
 export function isFocusTaskSnapshot(value: unknown): value is FocusTaskSnapshot {
@@ -89,6 +125,7 @@ export function formatClock(seconds: number, showHours = false) {
 }
 
 export function formatStudyTime(ms: number) {
+  if (ms < 1000) return '0 秒';
   const minutes = Math.floor(ms / minuteMs);
   const seconds = Math.floor(ms / 1000) % 60;
   if (!minutes && seconds) return `${seconds} 秒`;

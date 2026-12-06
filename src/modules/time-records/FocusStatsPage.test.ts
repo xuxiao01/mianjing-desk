@@ -1,5 +1,5 @@
 import { identity } from '@/modules/auth/session';
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import { NDatePicker } from 'naive-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h, nextTick } from 'vue';
@@ -109,14 +109,10 @@ it('其他标签页删除末条记录后，两个统计区同步变为零值与�
   expect(page.text()).toContain('这段时间暂无学习记录');
 });
 
-it('示例视图与真实统计分开，切换数据来源不会写入存储', async () => {
+it('旧示例链接直接读取现有真实记录', async () => {
   const record = seed('one', now.getTime(), 7);
   const writes = vi.spyOn(Storage.prototype, 'setItem');
   await openStats('?demo=1');
-  expect(page.get('.demo-strip').text()).toContain('示例数据');
-  expect(page.get('.weekly-metrics').text()).not.toContain('7 分钟');
-  await page.get('.demo-strip a').trigger('click');
-  await flushPromises();
   expect(page.find('.demo-strip').exists()).toBe(false);
   expect(page.get('.weekly-metrics').text()).toContain('7 分钟');
   expect(readFocusRecords()).toEqual([record]);

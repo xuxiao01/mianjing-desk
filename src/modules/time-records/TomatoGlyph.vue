@@ -10,37 +10,32 @@ defineProps<{ grade: TomatoGrade; half?: boolean }>();
 
 <style scoped>
 .tomato-glyph {
-  --tomato-ink: #c8493c;
+  --tomato-position: 0%;
   position: relative;
   display: inline-block;
   flex: none;
-  width: 1.15em;
-  height: 1.15em;
+  width: 1.125em;
+  height: 1.125em;
   font-size: 24px;
 }
 .tomato-glyph[data-grade='silver'] {
-  --tomato-ink: #8d929c;
+  --tomato-position: 50%;
 }
 .tomato-glyph[data-grade='gold'] {
-  --tomato-ink: #be8a1b;
+  --tomato-position: 100%;
 }
-.tomato-glyph::before {
+.tomato-glyph::before,
+.tomato-glyph.is-half::after {
   position: absolute;
-  inset: 25% 7% 7%;
-  border: 1px solid var(--tomato-ink);
-  border-radius: 45% 45% 49% 49%;
-  background: var(--tomato-ink);
+  inset: 0;
+  background: url('./tomato-rewards.png') var(--tomato-position) center / 300% 100% no-repeat;
+  image-rendering: pixelated;
   content: '';
 }
 .tomato-glyph.is-half::before {
-  background: linear-gradient(90deg, var(--tomato-ink) 50%, transparent 50%);
+  opacity: 0.3;
 }
-.tomato-glyph::after {
-  position: absolute;
-  inset: 5% 29% auto;
-  height: 31%;
-  background: var(--tomato-ink);
-  clip-path: polygon(0 26%, 39% 48%, 48% 0, 62% 48%, 100% 22%, 79% 100%, 22% 100%);
-  content: '';
+.tomato-glyph.is-half::after {
+  clip-path: inset(0 50% 0 0);
 }
 </style>

@@ -20,7 +20,10 @@ export interface NotebookSummary {
 export type NotebookDetail = NotebookSummary & { problems: NotebookProblem[] };
 export type PersonalProblemType = NotebookProblemType & { problemCount: number };
 
-type FocusRecordInput = Pick<FocusRecord, 'endedAt' | 'elapsedMs' | 'mode' | 'status'> & {
+type FocusRecordInput = Pick<
+  FocusRecord,
+  'endedAt' | 'elapsedMs' | 'mode' | 'status' | 'allocations'
+> & {
   openedAt: number;
   task?: FocusTaskSnapshot;
 };

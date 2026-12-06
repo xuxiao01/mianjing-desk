@@ -1,6 +1,6 @@
 import { identity } from '@/modules/auth/session';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { NDialogProvider, NMessageProvider } from 'naive-ui';
+import { NDialogProvider, NMessageProvider, NSelect } from 'naive-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
@@ -51,6 +51,11 @@ async function follow(path: string) {
   expect(router.currentRoute.value.path).toBe(path);
 }
 
+async function selectFocusTask(value: string | string[]) {
+  page.getComponent(NSelect).vm.$emit('update:value', value);
+  await nextTick();
+}
+
 async function addTask(name: string) {
   await page.get('input[aria-label="任务名称"]').setValue(name);
   await page.get('.task-add').trigger('submit');
@@ -60,6 +65,16 @@ async function click(label: string) {
   const button = page.findAll('button').find((item) => item.text().trim() === label);
   expect(button).toBeDefined();
   await button!.trigger('click');
+}
+
+async function submitRecord(label = '保存记录') {
+  const save = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent?.trim() === label,
+    );
+  await vi.waitFor(() => expect(save()).toBeDefined());
+  save()!.click();
+  await flushPromises();
 }
 
 function taskMenu(title: string) {
@@ -121,10 +136,11 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   expect(page.get('h1').text()).toBe('数据统计');
   await follow('/time-records');
 
-  expect(page.get<HTMLSelectElement>('#focus-task').element.value).toBe('');
+  expect(page.getComponent(NSelect).props('value')).toBe('');
   await click('开始专注');
   vi.setSystemTime(Date.now() + 3000);
   await click('结束并记录');
+  await submitRecord();
   expect(readFocusRecords()[0]?.task).toBeUndefined();
 
   await follow('/time-records/tasks');
@@ -132,11 +148,14 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await addTask(' 复习图论 ');
   await addTask('整理错题');
   await follow('/time-records');
-  const selection = page.get<HTMLSelectElement>('#focus-task');
-  const id = Array.from(selection.element.options).find(({ text }) => text === '复习图论')!.value;
-  await selection.setValue(id);
+  const option = page
+    .getComponent(NSelect)
+    .props('options')
+    ?.find(({ label }) => label === '复习图论');
+  const id = option!.value as string;
+  await selectFocusTask(id);
   await click('开始专注');
-  expect(selection.element.disabled).toBe(true);
+  expect(page.get('[aria-label="本轮任务"]').text()).toBe('复习图论');
   await follow('/time-records/tasks');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]').element.disabled).toBe(true);
   await openTaskMenu('复习图论');
@@ -167,7 +186,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   expect(page.get('.task-note').text()).toBe('已暂停 · 本轮 00:00:03');
   await follow('/time-records');
   expect(page.get('[role="timer"]').text()).toBe('00:00:03');
-  expect(page.get<HTMLSelectElement>('#focus-task').element.value).toBe(id);
+  expect(page.get('[aria-label="本轮任务"]').text()).toBe('复习图论');
   await click('继续');
   vi.setSystemTime(Date.now() + 5000);
   const setItem = Storage.prototype.setItem;
@@ -180,13 +199,14 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
     setItem.call(this, key, value);
   });
   await click('结束并记录');
+  await submitRecord();
   await follow('/time-records/tasks');
   expect(page.get('.task-note').text()).toBe('待保存 · 本轮 00:00:08');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]').element.disabled).toBe(true);
   expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('0 秒');
   write.mockRestore();
   await follow('/time-records');
-  await click('重试保存');
+  await submitRecord('重试保存');
   expect(readFocusRecords()[0]?.task).toEqual({ id, title: '复习图论' });
   expect(page.get('.focus-history').text()).toContain('任务 · 复习图论');
   await follow('/time-records/tasks');
@@ -196,7 +216,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await complete.trigger('click');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('复习图论');
   await follow('/time-records');
-  expect(page.get<HTMLSelectElement>('#focus-task').element.value).toBe('');
+  expect(page.getComponent(NSelect).props('value')).toBe('');
   expect(readFocusRecords()[0]?.task?.title).toBe('复习图论');
   await follow('/time-records/tasks');
   page.get<HTMLDetailsElement>('.done-tasks').element.open = true;
@@ -204,7 +224,44 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('8 秒');
   expect(readFocusRecords()[0]?.task?.title).toBe('复习图论');
   await follow('/time-records');
-  expect(page.get<HTMLSelectElement>('#focus-task').element.options).toHaveLength(2);
+  expect(page.getComponent(NSelect).props('options')).toHaveLength(2);
+});
+
+it('多任务使用同一个任务清单，分配后时长和统计来自同一条记录', async () => {
+  await openPage('/time-records/tasks');
+  await addTask('练习排序');
+  await addTask('复习网络');
+  await follow('/time-records');
+  await click('多任务');
+  const taskOptions = page.getComponent(NSelect).props('options') ?? [];
+  expect(taskOptions.map(({ label }) => label)).toEqual(
+    expect.arrayContaining(['练习排序', '复习网络']),
+  );
+  await selectFocusTask(taskOptions.map(({ value }) => value as string));
+  await click('开始专注');
+  await follow('/time-records/tasks');
+  for (const title of ['练习排序', '复习网络']) {
+    expect(page.get<HTMLButtonElement>(`[aria-label="完成 ${title}"]`).element.disabled).toBe(true);
+  }
+  await follow('/time-records');
+  vi.setSystemTime(Date.now() + 10_000);
+  await click('结束并记录');
+  document.querySelector<HTMLButtonElement>('.duration-readout')!.click();
+  await nextTick();
+  const seconds = document.querySelector<HTMLInputElement>('#focus-record-seconds')!;
+  seconds.value = '12';
+  seconds.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  await submitRecord();
+  expect(readFocusRecords()).toHaveLength(1);
+  expect(page.get('.focus-history').text()).toContain('练习排序 · 6 秒');
+
+  await follow('/time-records/tasks');
+  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['6 秒', '6 秒']);
+  await follow('/time-records');
+  await follow('/time-records/stats');
+  expect(page.get('.weekly-metrics').text()).toContain('12 秒');
+  expect(page.get('.weekly-metrics').text()).toContain('0.5 枚');
 });
 
 it('添加或完成写入失败时保留原状态，重试成功后能重新读取', async () => {
@@ -232,7 +289,7 @@ it('添加或完成写入失败时保留原状态，重试成功后能重新读�
   await openPage('/time-records/tasks');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('回顾二分查找');
   await follow('/time-records');
-  expect(page.get<HTMLSelectElement>('#focus-task').element.options).toHaveLength(1);
+  expect(page.getComponent(NSelect).props('options')).toHaveLength(1);
 });
 
 it('另一个标签页完成任务后，清单与任务选择同步更新', async () => {
@@ -245,12 +302,11 @@ it('另一个标签页完成任务后，清单与任务选择同步更新', asyn
   const key = focusTaskPrefix + task.id;
   localStorage.setItem(key, JSON.stringify(task));
   await openPage();
-  const selection = page.get<HTMLSelectElement>('#focus-task');
-  await selection.setValue(task.id);
+  await selectFocusTask(task.id);
   localStorage.setItem(key, JSON.stringify({ ...task, completedAt: Date.now() }));
   window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
   await nextTick();
-  expect(selection.element.value).toBe('');
+  expect(page.getComponent(NSelect).props('value')).toBe('');
   await follow('/time-records/tasks');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain(task.title);
 });
@@ -358,12 +414,17 @@ it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删
   expect(localStorage.getItem(key)).not.toBeNull();
 
   await follow('/time-records');
-  const taskSelect = page.get<HTMLSelectElement>('#focus-task');
-  expect(Array.from(taskSelect.element.options).map((option) => option.text)).toContain('新任务名');
-  await taskSelect.setValue(task.id);
+  expect(
+    page
+      .getComponent(NSelect)
+      .props('options')
+      ?.map(({ label }) => label),
+  ).toContain('新任务名');
+  await selectFocusTask(task.id);
   await click('开始专注');
   vi.setSystemTime(Date.now() + 5000);
   await click('结束并记录');
+  await submitRecord();
   const before = readFocusRecords();
   expect(before[0]?.task).toEqual({ id: task.id, title: '新任务名' });
   expect(before[1]).toEqual(history);
@@ -377,7 +438,7 @@ it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删
   await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull());
   expect(readFocusRecords()).toEqual(before);
   await follow('/time-records');
-  expect(page.get<HTMLSelectElement>('#focus-task').element.value).toBe('');
+  expect(page.getComponent(NSelect).props('value')).toBe('');
   expect(page.get('.focus-metrics').text()).toBe(metrics);
   expect(page.get('.focus-history').text()).toContain('任务 · 旧任务名');
 });
