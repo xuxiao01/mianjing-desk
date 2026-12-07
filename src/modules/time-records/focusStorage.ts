@@ -129,8 +129,15 @@ function readDurationDraft(
 }
 
 function validateTask<T extends FocusRound | FocusRecord>(entry: T): T {
-  if (entry.task === undefined || isFocusTaskSnapshot(entry.task)) return entry;
-  return { ...entry, task: undefined };
+  const task =
+    entry.task === undefined ||
+    isFocusTaskSnapshot(entry.task) ||
+    (entry.task?.id === null && typeof entry.task.title === 'string')
+      ? entry.task
+      : undefined;
+  const parentTask = isFocusTaskSnapshot(entry.parentTask) ? entry.parentTask : undefined;
+  if (task === entry.task && parentTask === entry.parentTask) return entry;
+  return { ...entry, task, parentTask };
 }
 
 function timerKey(owner?: number) {
@@ -168,9 +175,8 @@ export function readFocusSession(owner?: number): FocusSession {
         round: !pending && isFocusRound(saved.round) ? validateTask(saved.round) : null,
         pending,
         selectedTaskId: typeof saved.selectedTaskId === 'string' ? saved.selectedTaskId : undefined,
-        ...(saved.taskMode === 'multi' && { taskMode: 'multi' }),
-        ...(saved.selectedTaskIds !== undefined && {
-          selectedTaskIds: taskIds(saved.selectedTaskIds),
+        ...(saved.excludedSubtaskIds !== undefined && {
+          excludedSubtaskIds: taskIds(saved.excludedSubtaskIds),
         }),
         ...(pending?.allocations && {
           allocationDraft: readAllocationDraft(saved.allocationDraft, pending),

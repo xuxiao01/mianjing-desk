@@ -57,7 +57,7 @@ async function click(label: string, scope?: ParentNode) {
   await flushPromises();
 }
 
-async function select(ids: string | string[]) {
+async function select(ids: string) {
   page!.getComponent(NSelect).vm.$emit('update:value', ids);
   await nextTick();
 }
@@ -119,14 +119,31 @@ function unlockButton(id: string) {
   return document.querySelector<HTMLButtonElement>('#unlock-allocation-' + id);
 }
 
+const project = { id: 'project', title: '项目练习' };
+
+function seedGroup(ids: string[] = taskIds) {
+  seedTask(project);
+  for (const id of ids) {
+    const key = focusTaskPrefix + id;
+    const task = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify({ ...task, parentId: project.id }));
+  }
+}
+
+function subtask(title: string) {
+  const label = page!
+    .findAll('.focus-subtask-options label')
+    .find((option) => option.text() === title);
+  expect(label, title).toBeDefined();
+  return label!.get('input[type="checkbox"]');
+}
+
 async function openAllocation(ids: string[] = taskIds, elapsedMs = 10_001) {
+  seedGroup(ids);
   await open();
   expect(stored()).toMatchObject({ round: null, pending: null });
-  expect(button('多任务').disabled).toBe(false);
-  await click('多任务');
-  expect(stored().taskMode).toBe('multi');
-  await select(ids);
-  expect(stored().selectedTaskIds).toEqual(ids);
+  await select(project.id);
+  expect(stored().selectedTaskId).toBe(project.id);
   await click('开始专注');
   expect(stored().round?.tasks?.map(({ id }) => id)).toEqual(ids);
   await advance(elapsedMs);
@@ -155,7 +172,7 @@ afterEach(() => {
 
 it('默认单任务，可自由专注或选择一个任务，确认后才生成记录', async () => {
   await open();
-  expect(button('单任务').getAttribute('aria-pressed')).toBe('true');
+  expect(page!.find('[aria-label="任务模式"]').exists()).toBe(false);
   expect(page!.find('select').exists()).toBe(false);
   expect(page!.getComponent(NSelect).props('options')).toEqual([
     { label: '自由专注', value: '' },
@@ -263,6 +280,32 @@ it('快捷增减以整秒调整并停在一秒，原位编辑支持撤销和键�
   expect(stored().records[0]?.elapsedMs).toBe(85_000);
 });
 
+it('可取消本轮子任务，零项禁止开始，一项和直接选子任务都记在父任务下', async () => {
+  seedGroup(taskIds.slice(0, 2));
+  await open();
+  await select(project.id);
+  expect(subtask('刷算法题').element).toHaveProperty('checked', true);
+  expect(subtask('复习八股').element).toHaveProperty('checked', true);
+  await subtask('刷算法题').setValue(false);
+  await subtask('复习八股').setValue(false);
+  expect(button('开始专注').disabled).toBe(true);
+  await subtask('复习八股').setValue(true);
+  await click('开始专注');
+  expect(roundTaskTitles()).toEqual(['复习八股']);
+  await advance(5000);
+  await click('结束并记录');
+  expect(allocation()).toBeNull();
+  await click('保存记录');
+  expect(stored().records[0]).toMatchObject({ task: testTasks[1], parentTask: project });
+  await select('algorithms');
+  expect(page!.find('.focus-subtasks').exists()).toBe(false);
+  await click('开始专注');
+  await advance(3000);
+  await click('结束并记录');
+  await click('保存记录');
+  expect(stored().records[0]).toMatchObject({ task: testTasks[0], parentTask: project });
+});
+
 it('只读任务标签保留完整长名称', async () => {
   const task = {
     ...testTasks[0]!,
@@ -271,6 +314,30 @@ it('只读任务标签保留完整长名称', async () => {
   seedTask(task);
   await openAllocation();
   expect(roundTaskTitles()[0]).toBe(task.title);
+});
+
+it('父任务没有待办子任务时直接记录父任务时长', async () => {
+  seedGroup(taskIds.slice(0, 2));
+  for (const id of taskIds.slice(0, 2)) {
+    const key = focusTaskPrefix + id;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        ...JSON.parse(localStorage.getItem(key)!),
+        completedAt: Date.now(),
+      }),
+    );
+  }
+  await open();
+  await select(project.id);
+  expect(page!.find('.focus-subtasks').exists()).toBe(false);
+  await click('开始专注');
+  expect(roundTaskTitles()).toEqual([project.title]);
+  await advance(5000);
+  await click('结束并记录');
+  await click('保存记录');
+  expect(stored().records[0]?.task).toEqual(project);
+  expect(stored().records[0]?.parentTask).toBeUndefined();
 });
 
 it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
@@ -292,7 +359,7 @@ it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
   expect(
     page!
       .findAll('.focus-history tbody tr td:nth-child(2) .record-detail')
-      .slice(1)
+      .slice(2)
       .map((item) => item.text()),
   ).toEqual(['刷算法题 · 0 秒', '复习八股 · 2 秒', '整理面经 · 7 秒']);
   expect(page!.get('.record-tomato').text()).toContain('0.5 枚');
@@ -300,17 +367,12 @@ it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([7, 19, 74]);
 });
 
-it('至少选两个任务，暂停不计时，关闭和刷新保留冻结用时与比例，只保存一次', async () => {
+it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结用时和比例，只保存一次', async () => {
+  seedGroup();
   await open();
-  await click('多任务');
-  expect(button('开始专注').disabled).toBe(true);
-  await select(taskIds.slice(0, 1));
-  expect(button('开始专注').disabled).toBe(true);
-  expect(page!.getComponent(NSelect).props('maxTagCount')).toBe('responsive');
-  const selectedTitles = ['刷算法题', '整理面经', '复习八股'];
-  await select(['algorithms', 'interviews', 'fundamentals']);
+  await select(project.id);
+  const selectedTitles = testTasks.map(({ title }) => title);
   await click('开始专注');
-  expect(button('单任务').disabled).toBe(true);
   expect(page!.findComponent(NSelect).exists()).toBe(false);
   expect(roundTaskTitles()).toEqual(selectedTitles);
   await advance(7000);
@@ -364,9 +426,9 @@ it('至少选两个任务，暂停不计时，关闭和刷新保留冻结用时�
 });
 
 it('倒计时自然结束按准确到点时间计算，提前结束不奖励，放弃需确认', async () => {
+  seedGroup(taskIds.slice(0, 2));
   await open();
-  await click('多任务');
-  await select(taskIds.slice(0, 2));
+  await select(project.id);
   await click('番茄倒计时');
   await click('开始专注');
   const openedAt = Date.now();
@@ -407,9 +469,9 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
 });
 
 it('本地写入失败时保留分配，重试成功后才计入累计', async () => {
+  seedGroup(taskIds.slice(0, 2));
   await open();
-  await click('多任务');
-  await select(taskIds.slice(0, 2));
+  await select(project.id);
   await click('开始专注');
   await advance(6000);
   await click('结束并记录');
@@ -500,11 +562,19 @@ it('触摸调整到 100% 并固定后其他滑块不可调，解锁后可把 0% 
   expect(slider('fundamentals').disabled).toBe(false);
 });
 
-it('恢复未包含锁定字段的旧草稿，并在键盘焦点移开时固定', async () => {
+it('恢复未包含父任务和锁定字段的旧草稿，并在键盘焦点移开时固定', async () => {
   await openAllocation(taskIds.slice(0, 2));
   const old = stored();
   delete old.allocationDraft;
-  sessionStorage.setItem('mianjing.focus-session.v1', JSON.stringify(old));
+  delete old.pending!.parentTask;
+  sessionStorage.setItem(
+    'mianjing.focus-session.v1',
+    JSON.stringify({
+      ...old,
+      taskMode: 'multi',
+      selectedTaskIds: taskIds.slice(0, 2),
+    }),
+  );
   page!.unmount();
   await open();
   await nextTick();

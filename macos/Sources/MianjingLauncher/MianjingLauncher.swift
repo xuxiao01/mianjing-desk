@@ -19,6 +19,12 @@ enum MianjingLauncher {
 private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private let state = LauncherPanelState()
+    private let focus = FocusCompanion()
+    private lazy var bridge = FocusBridgeServer(companion: focus)
+    private var bridgeReady = false
+    private var clock: Timer?
+    private var pendingPairing: FocusPairing?
+    private lazy var monogram = statusImage()
     private var statusItem: NSStatusItem?
     private var keyMonitor: Any?
     private var pendingVisibility: MenuBarVisibility?
@@ -26,7 +32,7 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "MianjingLauncher"
-        item.button?.image = statusImage()
+        item.button?.image = monogram
         item.button?.toolTip = "面经台快捷入口"
         item.button?.setAccessibilityLabel("面经台快捷入口")
         item.button?.target = self
@@ -39,6 +45,25 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
             self?.perform(action)
         }
         popover.contentViewController = NSHostingController(rootView: panel)
+        focus.changed = { [weak self] in self?.refreshFocus() }
+        bridge.ready = { [weak self] in
+            guard let self else { return }
+            self.bridgeReady = true
+            if let pairing = self.pendingPairing {
+                self.pendingPairing = nil
+                self.requestPairing(pairing)
+            }
+        }
+        bridge.start()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let now = Date()
+                self?.focus.expire(at: now)
+                self?.refreshStatusItem(at: now)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
         if let pendingVisibility {
             self.pendingVisibility = nil
             setMenuBarVisibility(pendingVisibility)
@@ -46,9 +71,44 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let visibility = urls.reversed().lazy.compactMap(MenuBarVisibility.init(url:)).first
-        else { return }
-        setMenuBarVisibility(visibility)
+        for url in urls {
+            if let visibility = MenuBarVisibility(url: url) {
+                setMenuBarVisibility(visibility)
+            } else if let pairing = FocusPairing(url: url) {
+                if bridgeReady { requestPairing(pairing) }
+                else { pendingPairing = pairing }
+            }
+        }
+    }
+
+    private func requestPairing(_ pairing: FocusPairing) {
+        guard focus.offer(pairing) else { return }
+        state.originName = pairing.site == .local ? "本地面经台" : "面经台"
+        setMenuBarVisibility(.show)
+        showPopover()
+    }
+
+    private func refreshFocus() {
+        state.focus = focus.snapshot
+        state.awaitingApproval = focus.awaitingApproval
+        state.waitingForCommand = focus.waitingForCommand
+        state.commandFailed = focus.commandFailed
+        refreshStatusItem(at: Date())
+    }
+
+    private func refreshStatusItem(at now: Date) {
+        guard let item = statusItem, let button = item.button else { return }
+        let title = focus.snapshot?.menuTime(at: now) ?? ""
+        guard title != button.title else { return }
+        item.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button.image = title.isEmpty ? monogram : nil
+        button.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+        ])
+        let label = title.isEmpty ? "面经台快捷入口" :
+            (focus.snapshot?.phase == .paused ? "专注已暂停 " : "专注计时中 ") + String(title.dropFirst(2))
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
     }
 
     private func setMenuBarVisibility(_ visibility: MenuBarVisibility) {
@@ -68,7 +128,11 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
             return
         }
 
-        guard let button = statusItem?.button else { return }
+        showPopover()
+    }
+
+    private func showPopover() {
+        guard !popover.isShown, let button = statusItem?.button else { return }
         state.reset()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         // The status item belongs to a background agent. Make the popover receive keyboard input.
@@ -92,11 +156,38 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
     }
 
     private func perform(_ action: LauncherAction) {
-        guard let url = action.destination(from: LauncherAction.baseURL) else {
+        guard state.actions.contains(action) else { return }
+        let url: URL?
+        switch action {
+        case .approveTimer:
+            focus.approve()
+            return
+        case .disconnectTimer:
+            focus.detach(forget: true)
+            return
+        case .timerControl:
+            if focus.snapshot?.action != nil {
+                focus.sendAction()
+                return
+            }
+            if focus.connected {
+                focus.sendAction(.show)
+                return
+            }
+            url = focus.timeRecordsURL
+        case .timeRecords:
+            if focus.connected {
+                focus.sendAction(.show)
+                return
+            }
+            url = focus.timeRecordsURL
+        case .quit:
             NSApp.terminate(nil)
             return
+        case .questions, .notebooks:
+            url = action.destination(from: LauncherAction.baseURL)
         }
-        if NSWorkspace.shared.open(url) {
+        if let url, NSWorkspace.shared.open(url) {
             popover.performClose(nil)
         } else {
             state.openFailed = true

@@ -22,7 +22,6 @@ export interface FocusTaskSnapshot {
   title: string;
 }
 
-export type FocusTaskMode = 'single' | 'multi';
 export type FocusAllocation = FocusTaskSnapshot & { percent: number };
 export interface FocusAllocationDraft {
   open: boolean;
@@ -45,6 +44,7 @@ export interface FocusRecord {
   reward: TomatoReward | null;
   task?: { id: string | null; title: string };
   allocations?: FocusAllocation[];
+  parentTask?: FocusTaskSnapshot & { elapsedMs?: number };
 }
 
 export interface FocusRound {
@@ -54,6 +54,7 @@ export interface FocusRound {
   runningSince: number | null;
   task?: FocusTaskSnapshot;
   tasks?: FocusTaskSnapshot[];
+  parentTask?: FocusTaskSnapshot;
 }
 
 export interface FocusSession {
@@ -62,8 +63,7 @@ export interface FocusSession {
   round: FocusRound | null;
   pending: FocusRecord | null;
   selectedTaskId?: string;
-  taskMode?: FocusTaskMode;
-  selectedTaskIds?: string[];
+  excludedSubtaskIds?: string[];
   allocationDraft?: FocusAllocationDraft;
   durationDraft?: FocusDurationDraft;
   submitted?: true;

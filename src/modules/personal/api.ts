@@ -26,6 +26,7 @@ type FocusRecordInput = Pick<
 > & {
   openedAt: number;
   task?: FocusTaskSnapshot;
+  parentTask?: FocusTaskSnapshot;
 };
 
 const get = <T>(path: string, signal?: AbortSignal) => request<T>('/mianjing' + path, { signal });
@@ -69,7 +70,8 @@ export const personalApi = {
     send<PersonalProblemType>('/notebook-types/' + key(id), 'PATCH', { name }),
   deleteType: (id: string) => send<null>('/notebook-types/' + key(id), 'DELETE'),
   tasks: (signal?: AbortSignal) => get<FocusTask[]>('/focus-tasks', signal),
-  addTask: (title: string) => send<FocusTask>('/focus-tasks', 'POST', { title }),
+  addTask: (title: string, parentId?: string) =>
+    send<FocusTask>('/focus-tasks', 'POST', { title, parentId }),
   updateTask: (id: string, input: { title: string } | { completed: boolean }) =>
     send<FocusTask>('/focus-tasks/' + key(id), 'PATCH', input),
   deleteTask: (id: string) => send<null>('/focus-tasks/' + key(id), 'DELETE'),

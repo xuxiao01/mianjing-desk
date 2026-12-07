@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
 import { NButton, useDialog, useMessage, type DialogReactive } from 'naive-ui';
-import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
+import { ChartColumnIncreasing, ListTodo, Monitor } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
+import { focusCompanionUI } from './focusCompanion';
 import { allocationRows } from './focusAllocation';
 import {
   focusModeLabels,
@@ -21,11 +22,14 @@ import { useFocusTimer } from './useFocusTimer';
 const { records, now, readFailed, loadingRecords, reloadRecords, removeRecord, wakeClock } =
   useFocusTimer();
 const { tasks, readFailed: taskReadFailed, loading: tasksLoading, reloadTasks } = useFocusTasks();
-const pendingTasks = computed(() =>
-  taskReadFailed.value ? [] : tasks.value.filter((task) => task.completedAt === null),
-);
 const dialog = useDialog();
 const message = useMessage();
+const { available: macAvailable, status: macStatus, connect, disconnect } = focusCompanionUI;
+function toggleMacConnection() {
+  if (macStatus.value === 'off' || macStatus.value === 'error') connect();
+  else disconnect();
+}
+
 const recordsHeading = ref<HTMLElement>();
 let confirmation: DialogReactive | undefined;
 let deleting = false;
@@ -118,6 +122,16 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 <template>
   <PageHeading class="time-records-heading" title="时间记录">
     <div class="focus-heading-actions">
+      <NButton v-if="macAvailable" @click="toggleMacConnection">
+        <template #icon><Monitor :size="17" /></template>
+        {{
+          macStatus === 'connected'
+            ? '断开 Mac 计时'
+            : macStatus === 'connecting' || macStatus === 'pairing'
+              ? '取消连接'
+              : '连接 Mac 计时'
+        }}
+      </NButton>
       <RouterLink v-slot="{ href, navigate }" to="/time-records/tasks" custom>
         <NButton tag="a" :href="href" @click="navigate">
           <template #icon><ListTodo :size="17" /></template>
@@ -132,8 +146,13 @@ onUnmounted(() => window.clearInterval(dayRefresh));
       </RouterLink>
     </div>
   </PageHeading>
+  <p v-if="macStatus === 'pairing'" class="muted" role="status">请在 Mac 菜单栏允许连接。</p>
+  <p v-else-if="macStatus === 'connecting'" class="muted" role="status">正在连接 Mac 菜单栏…</p>
+  <p v-else-if="macStatus === 'error'" class="muted" role="status">
+    未能连接 Mac 计时。请打开最新版面经台快捷入口，允许浏览器访问本机网络后重试。
+  </p>
   <div class="focus-overview">
-    <FocusTimerCard :tasks="pendingTasks">
+    <FocusTimerCard :tasks="tasks" :tasks-unavailable="tasksLoading || taskReadFailed">
       <p v-if="tasksLoading || taskReadFailed" class="muted" role="status">
         {{ tasksLoading ? '正在读取任务…' : '暂时无法读取任务清单。' }}
         <NButton v-if="taskReadFailed" size="tiny" @click="reloadTasks">重试读取</NButton>
@@ -204,6 +223,9 @@ onUnmounted(() => window.clearInterval(dayRefresh));
               <span class="record-detail">
                 {{ focusModeLabels[record.mode] }} ·
                 {{ record.status === 'completed' ? '已完成' : '提前结束' }}
+              </span>
+              <span v-if="record.parentTask" class="record-detail" :title="record.parentTask.title">
+                父任务 · {{ record.parentTask.title }}
               </span>
               <span v-if="record.task" class="record-detail" :title="record.task.title">
                 任务 · {{ record.task.title }}

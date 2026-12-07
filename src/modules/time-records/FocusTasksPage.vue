@@ -13,7 +13,12 @@ import {
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTaskRow from './FocusTaskRow.vue';
 import { formatClock, formatStudyTime, minuteMs } from './focusModel';
-import { focusTaskTitleLimit, useFocusTasks, type FocusTask } from './focusTasks';
+import {
+  focusTaskTitleLimit,
+  groupFocusChildren,
+  useFocusTasks,
+  type FocusTask,
+} from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 import { allocationRows, wholeSecondShares } from './focusAllocation';
 
@@ -30,6 +35,7 @@ const {
 const {
   session,
   roundTasks,
+  roundParent,
   running,
   currentElapsed,
   records,
@@ -37,32 +43,48 @@ const {
   loadingRecords,
   reloadRecords,
   selectTask,
-  selectTasks,
 } = useFocusTimer();
 const dialog = useDialog();
 const message = useMessage();
 const draft = ref('');
 const input = ref<HTMLInputElement>();
-const pendingHeading = ref<HTMLElement>();
-const completedHeading = ref<HTMLElement>();
+const card = ref<HTMLElement>();
+const expanded = ref(new Set<string>());
 const error = ref('');
 const saving = ref(false);
-const renameDraft = ref<{ id: string; title: string }>();
+const renameDraft = ref<{ id: string; title: string; addingChild?: boolean }>();
 const renameOpen = ref(false);
 const renameError = ref('');
 const renameInput = ref<InputInst>();
 let confirmation: DialogReactive | undefined;
 let returnFocus: HTMLButtonElement | undefined;
-const pending = computed(() => tasks.value.filter((task) => task.completedAt === null));
+const tasksById = computed(() => new Map(tasks.value.map((task) => [task.id, task])));
+const groups = computed(() => groupFocusChildren(tasks.value));
+const roots = computed(() =>
+  tasks.value.filter((task) => !task.parentId || !tasksById.value.has(task.parentId)),
+);
+const pending = computed(() => roots.value.filter((task) => task.completedAt === null));
 const completed = computed(() =>
-  tasks.value
+  roots.value
     .filter((task) => task.completedAt !== null)
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)),
 );
+const sections = computed(() => [
+  { tasks: pending.value, completed: false, label: '待办任务' },
+  ...(completed.value.length
+    ? [{ tasks: completed.value, completed: true, label: '已完成任务' }]
+    : []),
+]);
 const elapsedByTask = computed(() => {
   const totals = new Map<string, number>();
   let unassignedMs = 0;
+  const rollups = new Map<string, number>();
   for (const record of records.value) {
+    if (record.parentTask) {
+      const { id, elapsedMs = record.elapsedMs } = record.parentTask;
+      if (Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= record.elapsedMs)
+        rollups.set(id, (rollups.get(id) ?? 0) + elapsedMs);
+    }
     if (record.allocations) {
       for (const row of allocationRows(record)) {
         totals.set(row.task.id, (totals.get(row.task.id) ?? 0) + row.elapsedMs);
@@ -75,9 +97,15 @@ const elapsedByTask = computed(() => {
     }
   }
   const amounts = wholeSecondShares([...totals.values(), unassignedMs]);
-  return new Map([...totals.keys()].map((id, index) => [id, amounts[index] * 1000]));
+  const rounded = new Map([...totals.keys()].map((id, index) => [id, amounts[index] * 1000]));
+  for (const [id, elapsedMs] of rollups) rounded.set(id, (totals.get(id) ?? 0) + elapsedMs);
+  return rounded;
 });
-const roundTaskIds = computed(() => new Set(roundTasks.value.map(({ id }) => id)));
+const roundTaskIds = computed(() => {
+  const ids = new Set(roundTasks.value.map(({ id }) => id));
+  if (roundParent.value) ids.add(roundParent.value.id);
+  return ids;
+});
 const roundSeconds = computed(() => Math.floor(currentElapsed.value / 1000));
 const roundNote = computed(() => {
   const status = session.value.pending ? '待保存' : running.value ? '专注中' : '已暂停';
@@ -98,6 +126,45 @@ function durationLabel(id: string) {
   return remainder < 1000 ? `${hours} 小时` : `${hours} 小时 ${formatStudyTime(remainder)}`;
 }
 
+const childrenOf = (id: string) => groups.value.get(id) ?? [];
+
+function toggleBlock(task: FocusTask) {
+  if (
+    task.completedAt === null &&
+    childrenOf(task.id).some((child) => child.completedAt === null)
+  ) {
+    return '请先完成全部子任务';
+  }
+  const parent = tasksById.value.get(task.parentId ?? '');
+  if (task.completedAt !== null && parent && parent.completedAt !== null) {
+    return '请先恢复父任务';
+  }
+}
+
+function rowState(task: FocusTask) {
+  const children = childrenOf(task.id);
+  return {
+    task,
+    saving: saving.value,
+    duration: durationLabel(task.id),
+    roundNote: roundTaskIds.value.has(task.id) ? roundNote.value : undefined,
+    toggleBlock: toggleBlock(task),
+    hasChildren: children.length > 0,
+    canAddChild: !task.parentId && task.completedAt === null,
+    expanded: expanded.value.has(task.id),
+    progress: children.length
+      ? '子任务 ' +
+        children.filter(({ completedAt }) => completedAt !== null).length +
+        '/' +
+        children.length
+      : undefined,
+  };
+}
+
+function toggleExpanded(id: string) {
+  if (!expanded.value.delete(id)) expanded.value.add(id);
+}
+
 async function add() {
   if (!draft.value.trim() || readFailed.value || saving.value) return;
   saving.value = true;
@@ -114,19 +181,24 @@ async function add() {
 }
 
 async function toggleTask(task: FocusTask) {
-  if (roundTaskIds.value.has(task.id) || readFailed.value || saving.value) return;
+  if (roundTaskIds.value.has(task.id) || readFailed.value || saving.value || toggleBlock(task))
+    return;
   saving.value = true;
   error.value = '';
   const complete = task.completedAt === null;
   try {
     await setTaskCompleted(task.id, complete);
-    await nextTick();
-    const heading = complete ? completedHeading.value : pendingHeading.value;
-    heading?.focus({ preventScroll: true });
   } catch {
     error.value = '任务完成状态保存失败，请重试。';
   } finally {
     saving.value = false;
+    await nextTick();
+    const target = task.parentId
+      ? document.getElementById('focus-task-toggle-' + task.id)
+      : card.value?.querySelector<HTMLElement>(
+          complete ? '.done-tasks summary' : '.task-group-heading h2',
+        );
+    target?.focus({ preventScroll: true });
   }
 }
 
@@ -138,10 +210,10 @@ function restoreDialogFocus() {
   );
 }
 
-function editTask(task: FocusTask, trigger: HTMLButtonElement) {
+function editTask(task: FocusTask, trigger: HTMLButtonElement, addingChild = false) {
   if (renameDraft.value || confirmation || roundTaskIds.value.has(task.id)) return;
   returnFocus = trigger;
-  renameDraft.value = { id: task.id, title: task.title };
+  renameDraft.value = { id: task.id, title: addingChild ? '' : task.title, addingChild };
   renameError.value = '';
   renameOpen.value = true;
 }
@@ -155,10 +227,20 @@ async function saveName() {
   }
   saving.value = true;
   try {
-    if (!(await renameTask(task.id, task.title))) message.info('这项任务已不存在。');
+    if (task.addingChild) {
+      if ((await addTask(task.title, task.id)) === false) {
+        renameError.value = '父任务已不存在。';
+        return;
+      }
+      expanded.value.add(task.id);
+    } else if (!(await renameTask(task.id, task.title))) {
+      message.info('这项任务已不存在。');
+    }
     renameOpen.value = false;
   } catch {
-    renameError.value = '改名失败，请重试。';
+    renameError.value = task.addingChild
+      ? '添加子任务失败，请检查父任务后重试。'
+      : '改名失败，请重试。';
   } finally {
     saving.value = false;
   }
@@ -170,7 +252,13 @@ function afterRename() {
 }
 
 function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
-  if (renameDraft.value || confirmation || roundTaskIds.value.has(task.id)) return;
+  if (
+    renameDraft.value ||
+    confirmation ||
+    roundTaskIds.value.has(task.id) ||
+    childrenOf(task.id).length
+  )
+    return;
   returnFocus = trigger;
   confirmation = dialog.warning({
     title: '删除任务？',
@@ -187,8 +275,6 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
       try {
         if (!(await removeTask(task.id))) message.info('这项任务已不存在。');
         if (session.value.selectedTaskId === task.id) selectTask('');
-        if (session.value.selectedTaskIds?.includes(task.id))
-          selectTasks(session.value.selectedTaskIds.filter((id) => id !== task.id));
         return true;
       } catch {
         message.error('删除任务失败，请重试。');
@@ -214,7 +300,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
       </NButton>
     </RouterLink>
   </PageHeading>
-  <section class="task-card" aria-label="任务管理">
+  <section ref="card" class="task-card" aria-label="任务管理">
     <div v-if="readFailed" class="task-read-error">
       <p class="task-message" role="status">暂时无法读取任务清单。</p>
       <NButton size="small" @click="reloadTasks">重试读取</NButton>
@@ -243,59 +329,64 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
         <p class="task-message" role="status">暂时无法读取专注时长。</p>
         <NButton size="small" @click="reloadRecords">重试读取</NButton>
       </div>
-      <header class="task-group-heading">
-        <h2 ref="pendingHeading" tabindex="-1">
-          待办 <span class="task-count">{{ pending.length }}</span>
-        </h2>
-        <span class="task-time-heading">累计专注</span>
-      </header>
-      <ul v-if="pending.length" class="task-list" aria-label="待办任务">
-        <FocusTaskRow
-          v-for="task in pending"
-          :key="task.id"
-          :task="task"
-          :saving="saving"
-          :duration="durationLabel(task.id)"
-          :round-note="roundTaskIds.has(task.id) ? roundNote : undefined"
-          @toggle="toggleTask(task)"
-          @rename="editTask(task, $event)"
-          @remove="confirmTaskRemoval(task, $event)"
-        />
-      </ul>
-      <p v-else class="task-message empty-tasks">暂无待办任务</p>
-
-      <details v-if="completed.length" class="done-tasks">
-        <summary ref="completedHeading" class="task-group-heading">
+      <component
+        :is="section.completed ? 'details' : 'div'"
+        v-for="section in sections"
+        :key="section.label"
+        :class="{ 'done-tasks': section.completed }"
+      >
+        <summary v-if="section.completed" class="task-group-heading">
           <span class="task-done-title">
             <ChevronRight class="task-chevron" :size="16" aria-hidden="true" />
-            已完成 <span class="task-count">{{ completed.length }}</span>
+            已完成 <span class="task-count">{{ section.tasks.length }}</span>
           </span>
           <span class="task-time-heading">累计专注</span>
         </summary>
-        <ul class="task-list" aria-label="已完成任务">
+        <header v-else class="task-group-heading">
+          <h2 tabindex="-1">
+            待办 <span class="task-count">{{ section.tasks.length }}</span>
+          </h2>
+          <span class="task-time-heading">累计专注</span>
+        </header>
+        <ul v-if="section.tasks.length" class="task-list" :aria-label="section.label">
           <FocusTaskRow
-            v-for="task in completed"
+            v-for="task in section.tasks"
             :key="task.id"
-            :task="task"
-            :saving="saving"
-            :duration="durationLabel(task.id)"
-            :round-note="roundTaskIds.has(task.id) ? roundNote : undefined"
+            v-bind="rowState(task)"
             @toggle="toggleTask(task)"
             @rename="editTask(task, $event)"
             @remove="confirmTaskRemoval(task, $event)"
-          />
+            @add-child="editTask(task, $event, true)"
+            @expand="toggleExpanded(task.id)"
+          >
+            <ul
+              v-if="expanded.has(task.id) && childrenOf(task.id).length"
+              class="task-list task-children"
+              :aria-label="task.title + '的子任务'"
+            >
+              <FocusTaskRow
+                v-for="child in childrenOf(task.id)"
+                :key="child.id"
+                v-bind="rowState(child)"
+                @toggle="toggleTask(child)"
+                @rename="editTask(child, $event)"
+                @remove="confirmTaskRemoval(child, $event)"
+              />
+            </ul>
+          </FocusTaskRow>
         </ul>
-      </details>
+        <p v-else class="task-message empty-tasks">暂无待办任务</p>
+      </component>
     </template>
   </section>
   <NModal
     v-model:show="renameOpen"
     preset="card"
-    title="改名任务"
+    :title="renameDraft?.addingChild ? '添加子任务' : '改名任务'"
     class="task-rename-dialog"
     role="dialog"
     aria-modal="true"
-    aria-label="改名任务"
+    :aria-label="renameDraft?.addingChild ? '添加子任务' : '改名任务'"
     :auto-focus="false"
     :mask-closable="!saving"
     :close-on-esc="!saving"
@@ -318,7 +409,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
       <div class="task-rename-actions">
         <NButton :disabled="saving" @click="renameOpen = false">取消</NButton>
         <NButton type="primary" attr-type="submit" :disabled="saving || !renameDraft.title.trim()">
-          保存
+          {{ renameDraft.addingChild ? '添加' : '保存' }}
         </NButton>
       </div>
     </form>
@@ -333,6 +424,11 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+}
+.task-list.task-children {
+  margin-inline-start: clamp(16px, 4vw, 36px);
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--line-strong);
 }
 .task-add {
   display: grid;

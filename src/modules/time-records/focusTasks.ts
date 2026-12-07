@@ -11,6 +11,7 @@ export const focusTaskPrefix = 'mianjing.focus-task.v1.';
 export const focusTaskTitleLimit = 100;
 
 export interface FocusTask extends FocusTaskSnapshot {
+  parentId?: string | null;
   createdAt: number;
   completedAt: number | null;
 }
@@ -20,8 +21,33 @@ function isTask(value: unknown): value is FocusTask {
   const task = value as Partial<FocusTask>;
   return (
     Number.isFinite(task.createdAt) &&
+    (task.parentId == null || (typeof task.parentId === 'string' && task.parentId !== task.id)) &&
     (task.completedAt === null || Number.isFinite(task.completedAt))
   );
+}
+
+function storedTasks() {
+  const tasks: FocusTask[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(focusTaskPrefix)) continue;
+    const task = readTask(key.slice(focusTaskPrefix.length));
+    if (task) tasks.push(task);
+  }
+  return tasks;
+}
+
+export function groupFocusChildren(tasks: readonly FocusTask[]) {
+  const roots = new Set(tasks.filter(({ parentId }) => !parentId).map(({ id }) => id));
+  const groups = new Map<string, FocusTask[]>();
+  for (const task of tasks) {
+    if (!task.parentId || !roots.has(task.parentId)) continue;
+    const children = groups.get(task.parentId) ?? [];
+    children.push(task);
+    groups.set(task.parentId, children);
+  }
+  for (const children of groups.values()) children.sort((a, b) => a.createdAt - b.createdAt);
+  return groups;
 }
 
 function readTask(id: string): FocusTask | null {
@@ -65,14 +91,7 @@ export function useFocusTasks() {
 
   function reloadLocal() {
     try {
-      const current: FocusTask[] = [];
-      for (let index = 0; index < localStorage.length; index += 1) {
-        const key = localStorage.key(index);
-        if (!key?.startsWith(focusTaskPrefix)) continue;
-        const task = readTask(key.slice(focusTaskPrefix.length));
-        if (task) current.push(task);
-      }
-      localTasks.value = current.sort((a, b) => b.createdAt - a.createdAt);
+      localTasks.value = storedTasks().sort((a, b) => b.createdAt - a.createdAt);
       localReadFailed.value = false;
     } catch {
       localReadFailed.value = true;
@@ -109,12 +128,18 @@ export function useFocusTasks() {
     return true;
   }
 
-  function addLocal(name: string) {
+  function addLocal(name: string, parentId?: string) {
+    if (parentId) {
+      const parent = readTask(parentId);
+      if (!parent || parent.parentId) throw new Error('父任务不可用');
+      if (parent.completedAt !== null) throw new Error('请先恢复父任务');
+    }
     const task: FocusTask = {
       id: crypto.randomUUID(),
       title: taskTitle(name),
       createdAt: Date.now(),
       completedAt: null,
+      ...(parentId && { parentId }),
     };
     writeTask(task);
     localTasks.value = [task, ...localTasks.value];
@@ -138,6 +163,7 @@ export function useFocusTasks() {
       reloadLocal();
       return false;
     }
+    if (storedTasks().some((task) => task.parentId === id)) throw new Error('请先删除子任务');
     localStorage.removeItem(focusTaskPrefix + id);
     localTasks.value = localTasks.value.filter((task) => task.id !== id);
     return true;
@@ -150,6 +176,17 @@ export function useFocusTasks() {
       return;
     }
     const alreadyCompleted = stored.completedAt !== null;
+    if (
+      completed &&
+      !alreadyCompleted &&
+      storedTasks().some((task) => task.parentId === id && task.completedAt === null)
+    ) {
+      throw new Error('请先完成全部子任务');
+    }
+    if (!completed && alreadyCompleted && stored.parentId) {
+      const parent = readTask(stored.parentId);
+      if (parent && parent.completedAt !== null) throw new Error('请先恢复父任务');
+    }
     const updated =
       alreadyCompleted === completed
         ? stored
@@ -175,10 +212,10 @@ export function useFocusTasks() {
     loading,
     readFailed,
     reloadTasks,
-    addTask: (name: string) =>
+    addTask: (name: string, parentId?: string) =>
       change(
-        () => addLocal(name),
-        () => personalApi.addTask(taskTitle(name)),
+        () => addLocal(name, parentId),
+        () => personalApi.addTask(taskTitle(name), parentId),
       ),
     renameTask: (id: string, name: string) =>
       change(

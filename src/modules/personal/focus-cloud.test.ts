@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 describe('专注记录按身份保存', () => {
-  it('确认用时后才保存，失败刷新后以同一 UUID 和用时重试', async () => {
+  it('确认后才保存子任务，失败刷新后以同一 UUID、用时和父任务快照重试', async () => {
     const read = vi.spyOn(personalApi, 'records').mockResolvedValue([]);
     let rejectSave!: (reason: Error) => void;
     const save = vi.spyOn(personalApi, 'saveRecord').mockImplementationOnce(
@@ -67,8 +67,10 @@ describe('专注记录按身份保存', () => {
     const timer = openClock();
     await flushPromises();
 
+    const parentTask = { id: 'my-project', title: '项目' };
+    const task = { id: 'subtask', title: '验证' };
     const openedAt = Date.now();
-    timer.toggle();
+    timer.toggle(task, undefined, parentTask);
     advance(3000);
     timer.toggle();
     advance(5000);
@@ -85,6 +87,8 @@ describe('专注记录按身份保存', () => {
       elapsedMs: 26 * minuteMs,
       mode: 'count-up',
       status: 'completed',
+      task,
+      parentTask,
     } as const;
     expect(id).toBeTruthy();
     const submitted = timer.retrySave();

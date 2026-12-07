@@ -24,7 +24,6 @@ import {
   type FocusRecord,
   type FocusRound,
   type FocusSession,
-  type FocusTaskMode,
   type FocusTaskSnapshot,
 } from './focusModel';
 import {
@@ -63,6 +62,9 @@ const roundTasks = computed(() => {
   const { round, pending } = session.value;
   return round?.tasks ?? pending?.allocations ?? (roundTask.value ? [roundTask.value] : []);
 });
+const roundParent = computed(
+  () => session.value.round?.parentTask ?? session.value.pending?.parentTask,
+);
 const allocations = computed(() => session.value.pending?.allocations ?? []);
 const allocationDraft = computed(() => session.value.allocationDraft);
 const durationDraft = computed(() => session.value.durationDraft);
@@ -182,6 +184,7 @@ async function retrySave() {
       status: record.status,
       ...(record.task?.id && { task: { id: record.task.id, title: record.task.title } }),
       ...(record.allocations && { allocations: record.allocations }),
+      ...(record.parentTask && { parentTask: record.parentTask }),
     });
     if (!isCurrent()) return;
     acceptSavedRecord(saved);
@@ -297,6 +300,7 @@ function finish(
       status,
       reward: status === 'completed' ? tomatoFor(elapsedMs) : null,
       ...(round.task ? { task: round.task } : {}),
+      ...(round.parentTask && { parentTask: round.parentTask }),
       ...(tasks && {
         allocations: tasks.map((task, index) => ({ ...task, percent: shares[index] })),
       }),
@@ -390,29 +394,31 @@ function setMinutes(minutes: number) {
 }
 
 function selectTask(id: string) {
-  if (!locked.value) updateSession({ selectedTaskId: id || undefined });
+  if (locked.value || id === (session.value.selectedTaskId ?? '')) return;
+  updateSession({ selectedTaskId: id || undefined, excludedSubtaskIds: undefined });
 }
 
-function setTaskMode(taskMode: FocusTaskMode) {
-  if (!locked.value) updateSession({ taskMode });
+function excludeSubtasks(excludedSubtaskIds: string[]) {
+  if (!locked.value) updateSession({ excludedSubtaskIds });
 }
 
-function selectTasks(selectedTaskIds: string[]) {
-  if (!locked.value) updateSession({ selectedTaskIds });
-}
-
-function toggle(task?: FocusTaskSnapshot, selected: FocusTaskSnapshot[] = []) {
+function toggle(
+  task?: FocusTaskSnapshot,
+  selected?: FocusTaskSnapshot[],
+  parentTask?: FocusTaskSnapshot,
+) {
   if (personalScope.value === null) return;
   const timestamp = Date.now();
   const wasActive = !!session.value.round;
   refreshClock(timestamp);
   if (!wasActive) {
     if (locked.value) return;
-    const multi = session.value.taskMode === 'multi';
-    const tasks = multi
-      ? [...new Map(selected.map(({ id, title }) => [id, { id, title }])).values()]
-      : [];
-    if (multi && tasks.length < 2) return;
+    const participants = [
+      ...new Map(
+        (selected ?? (task ? [task] : [])).map(({ id, title }) => [id, { id, title }]),
+      ).values(),
+    ];
+    if (selected && !participants.length) return;
     lastRecord.value = null;
     saveError.value = '';
     updateSession({
@@ -421,7 +427,12 @@ function toggle(task?: FocusTaskSnapshot, selected: FocusTaskSnapshot[] = []) {
         openedAt: timestamp,
         runningSince: timestamp,
         elapsedMs: 0,
-        ...(multi ? { tasks } : task ? { task: { id: task.id, title: task.title } } : {}),
+        ...(participants.length >= 2
+          ? { tasks: participants }
+          : participants[0]
+            ? { task: participants[0] }
+            : {}),
+        ...(parentTask && { parentTask: { id: parentTask.id, title: parentTask.title } }),
       },
     });
     return;
@@ -437,6 +448,8 @@ function toggle(task?: FocusTaskSnapshot, selected: FocusTaskSnapshot[] = []) {
     },
   });
 }
+
+export const focusClockControl = { session, roundTasks, roundParent, toggle };
 
 function endRound() {
   const timestamp = Date.now();
@@ -479,6 +492,7 @@ export function useFocusTimer() {
     locked,
     roundTask,
     roundTasks,
+    roundParent,
     currentElapsed,
     time,
     progress,
@@ -491,8 +505,7 @@ export function useFocusTimer() {
     setMode,
     setMinutes,
     selectTask,
-    setTaskMode,
-    selectTasks,
+    excludeSubtasks,
     toggle,
     endRound,
     retrySave,

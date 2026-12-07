@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { Pause, Play } from 'lucide-vue-next';
 import { NButton, NInputNumber, NSelect, useDialog, type SelectProps } from 'naive-ui';
 import { palette } from '@/styles/palette';
+import { exposeFocusStart } from './focusCompanion';
 import FocusRecordDialog from './FocusRecordDialog.vue';
 import {
   focusModeLabels,
@@ -10,19 +11,15 @@ import {
   focusPresets,
   isFocusMinutes,
   tomatoLabels,
-  type FocusTaskSnapshot,
 } from './focusModel';
+import { groupFocusChildren, type FocusTask } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
-const props = defineProps<{ tasks: FocusTaskSnapshot[] }>();
+const props = defineProps<{ tasks: FocusTask[]; tasksUnavailable?: boolean }>();
 const timer = useFocusTimer();
 const dialog = useDialog();
 const continueButton = ref<InstanceType<typeof NButton>>();
 const primaryButton = ref<InstanceType<typeof NButton>>();
-const taskModes = [
-  { value: 'single', label: '单任务' },
-  { value: 'multi', label: '多任务' },
-] as const;
 const taskSelectTheme: SelectProps['themeOverrides'] = {
   peers: {
     InternalSelectMenu: {
@@ -35,6 +32,7 @@ const {
   session,
   locked,
   roundTasks,
+  roundParent,
   running,
   time,
   progress,
@@ -44,8 +42,7 @@ const {
   setMode,
   setMinutes,
   selectTask,
-  selectTasks,
-  setTaskMode,
+  excludeSubtasks,
   toggle,
   endRound,
   retrySave,
@@ -56,19 +53,50 @@ const {
   setReviewOpen,
 } = timer;
 const needsReview = computed(() => !!(allocationDraft.value || durationDraft.value));
-const taskMode = computed(() => session.value.taskMode ?? 'single');
 const tasksById = computed(() => new Map(props.tasks.map((task) => [task.id, task])));
-const currentTask = computed(() => tasksById.value.get(session.value.selectedTaskId ?? ''));
-const selectedTasks = computed(() =>
-  (session.value.selectedTaskIds ?? [])
-    .map((id) => tasksById.value.get(id))
-    .filter((task) => task !== undefined),
+const childrenByParent = computed(() => groupFocusChildren(props.tasks));
+const currentTask = computed(() => {
+  const task = tasksById.value.get(session.value.selectedTaskId ?? '');
+  return !props.tasksUnavailable && task?.completedAt === null ? task : undefined;
+});
+const availableChildren = computed(() =>
+  (childrenByParent.value.get(currentTask.value?.id ?? '') ?? []).filter(
+    ({ completedAt }) => completedAt === null,
+  ),
 );
-const taskOptions = computed(() =>
-  props.tasks.map(({ id, title }) => ({ label: title, value: id })),
+const excluded = computed(() => new Set(session.value.excludedSubtaskIds ?? []));
+const participants = computed(() =>
+  availableChildren.value.filter(({ id }) => !excluded.value.has(id)),
 );
-const singleTaskOptions = computed(() => [{ label: '自由专注', value: '' }, ...taskOptions.value]);
-const startBlocked = computed(() => taskMode.value === 'multi' && selectedTasks.value.length < 2);
+const taskOptions = computed(() => {
+  const options = [{ label: '自由专注', value: '' }];
+  if (props.tasksUnavailable) return options;
+  for (const task of props.tasks) {
+    if (task.completedAt !== null || (task.parentId && tasksById.value.has(task.parentId)))
+      continue;
+    options.push({ label: task.title, value: task.id });
+    for (const child of childrenByParent.value.get(task.id) ?? []) {
+      if (child.completedAt === null)
+        options.push({ label: task.title + ' / ' + child.title, value: child.id });
+    }
+  }
+  return options;
+});
+const missingTask = computed(() => !!session.value.selectedTaskId && !currentTask.value);
+const noParticipants = computed(
+  () => availableChildren.value.length > 0 && !participants.value.length,
+);
+const startBlocked = computed(() => missingTask.value || noParticipants.value);
+watch(
+  () => {
+    const task = tasksById.value.get(session.value.selectedTaskId ?? '');
+    return !locked.value && !props.tasksUnavailable && !!task && task.completedAt !== null;
+  },
+  (completed) => {
+    if (completed) selectTask('');
+  },
+  { immediate: true },
+);
 const minutesInput = ref<number | null>(session.value.minutes);
 watch(
   () => session.value.minutes,
@@ -76,6 +104,7 @@ watch(
 );
 const countdown = computed(() => session.value.mode === 'countdown');
 const validDuration = computed(() => isFocusMinutes(minutesInput.value));
+const canStart = computed(() => !startBlocked.value && (!countdown.value || validDuration.value));
 const clockLabel = computed(() =>
   countdown.value && !locked.value && !validDuration.value ? '--:--' : time.value,
 );
@@ -90,6 +119,43 @@ const resultLabel = computed(() => {
   const { count, grade } = record.reward;
   return `本轮完成，获得 ${count} 枚${tomatoLabels[grade]}`;
 });
+
+function toggleSubtask(id: string) {
+  const next = new Set(excluded.value);
+  if (!next.delete(id)) next.add(id);
+  excludeSubtasks([...next]);
+}
+
+function toggleRound() {
+  if (locked.value) {
+    toggle();
+    return;
+  }
+  if (!canStart.value) return;
+  const task = currentTask.value;
+  const hasSelection = availableChildren.value.length > 0;
+  const parent = hasSelection ? task : tasksById.value.get(task?.parentId ?? '');
+  toggle(task, hasSelection ? participants.value : undefined, parent);
+}
+
+watchEffect(
+  () => {
+    const selection = participants.value;
+    const task = currentTask.value;
+    const parent = tasksById.value.get(task?.parentId ?? '');
+    const selected = task?.title ?? '自由专注';
+    let label = parent ? `${parent.title} / ${selected}` : selected;
+    if (selection.length === 1) label = `${selected} / ${selection[0].title}`;
+    if (selection.length > 1) label = `${selected} · ${selection.length} 项`;
+    exposeFocusStart({
+      label,
+      allowed: canStart.value,
+      start: toggleRound,
+    });
+  },
+  { flush: 'sync' },
+);
+onUnmounted(() => exposeFocusStart());
 
 function changeDuration(value: number | null) {
   minutesInput.value = value;
@@ -170,57 +236,41 @@ function restoreActionFocus() {
     </div>
 
     <div class="focus-task-settings">
-      <div class="focus-task-mode">
-        <div class="focus-task-entry">
-          <span id="focus-task-mode-label">任务模式</span>
-          <div class="task-mode-buttons" role="group" aria-labelledby="focus-task-mode-label">
-            <button
-              v-for="mode in taskModes"
-              :key="mode.value"
-              type="button"
-              :disabled="locked"
-              :aria-pressed="taskMode === mode.value"
-              @click="setTaskMode(mode.value)"
-            >
-              {{ mode.label }}
-            </button>
-          </div>
-        </div>
+      <div class="focus-task-entry">
+        <span id="focus-task-label">{{ locked ? '本轮任务' : '任务' }}</span>
+        <ul v-if="locked" class="focus-task-tags" role="list" aria-label="本轮任务">
+          <li v-for="task in roundTasks" :key="task.id">{{ task.title }}</li>
+          <li v-if="!roundTasks.length">自由专注</li>
+        </ul>
+        <NSelect
+          v-else
+          id="focus-task"
+          class="focus-task-picker"
+          :value="currentTask?.id ?? (missingTask ? null : '')"
+          :options="taskOptions"
+          :theme-overrides="taskSelectTheme"
+          placement="top-start"
+          aria-labelledby="focus-task-label"
+          @update:value="selectTask"
+        />
       </div>
-      <div class="focus-task-selection">
-        <div class="focus-task-entry">
-          <span id="focus-task-label">任务</span>
-          <ul v-if="locked" class="focus-task-tags" role="list" aria-label="本轮任务">
-            <li v-for="task in roundTasks" :key="task.id">{{ task.title }}</li>
-            <li v-if="!roundTasks.length">自由专注</li>
-          </ul>
-          <NSelect
-            v-else-if="taskMode === 'multi'"
-            id="focus-task"
-            class="focus-task-picker"
-            :value="selectedTasks.map(({ id }) => id)"
-            :options="taskOptions"
-            :theme-overrides="taskSelectTheme"
-            multiple
-            max-tag-count="responsive"
-            placement="top-start"
-            placeholder="至少选择 2 个任务"
-            aria-labelledby="focus-task-label"
-            @update:value="selectTasks"
-          />
-          <NSelect
-            v-else
-            id="focus-task"
-            class="focus-task-picker"
-            :value="currentTask?.id ?? ''"
-            :options="singleTaskOptions"
-            :theme-overrides="taskSelectTheme"
-            placement="top-start"
-            aria-labelledby="focus-task-label"
-            @update:value="selectTask"
-          />
+      <p v-if="locked && roundParent" class="focus-parent-note">父任务 · {{ roundParent.title }}</p>
+      <fieldset v-if="!locked && availableChildren.length" class="focus-subtasks">
+        <legend>本轮子任务 · 已选 {{ participants.length }} 项</legend>
+        <div class="focus-subtask-options">
+          <label v-for="child in availableChildren" :key="child.id">
+            <input
+              type="checkbox"
+              :checked="!excluded.has(child.id)"
+              @change="toggleSubtask(child.id)"
+            />
+            <span>{{ child.title }}</span>
+          </label>
         </div>
-      </div>
+      </fieldset>
+      <p v-if="!locked && startBlocked" class="focus-parent-note" role="status">
+        {{ missingTask ? '请选择可用的任务或自由专注。' : '请至少选择一项子任务。' }}
+      </p>
     </div>
 
     <slot />
@@ -268,8 +318,8 @@ function restoreActionFocus() {
             ref="primaryButton"
             class="focus-primary"
             type="primary"
-            :disabled="!session.round && (startBlocked || (countdown && !validDuration))"
-            @click="toggle(currentTask, selectedTasks)"
+            :disabled="!session.round && !canStart"
+            @click="toggleRound"
           >
             <template #icon>
               <Pause v-if="running" :size="16" aria-hidden="true" />
@@ -304,22 +354,56 @@ function restoreActionFocus() {
   container: focus-timer / inline-size;
 }
 .focus-task-settings {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
 }
-.focus-task-selection {
-  flex: 1;
-  min-width: 0;
+.focus-parent-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
-.focus-task-mode + .focus-task-selection {
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--line-strong);
+.focus-subtasks {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.focus-subtasks legend {
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.focus-subtask-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.focus-subtask-options label {
+  display: flex;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.focus-subtask-options input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--primary);
 }
 .focus-footer {
   display: flex;
@@ -437,33 +521,6 @@ function restoreActionFocus() {
 .focus-task-entry > span {
   flex: none;
 }
-.task-mode-buttons {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 3px;
-  border-radius: var(--radius);
-  gap: 3px;
-  background: var(--surface-3);
-}
-.task-mode-buttons button {
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.task-mode-buttons button[aria-pressed='true'] {
-  border-color: var(--line-strong);
-  background: var(--surface);
-  color: var(--heading);
-  opacity: 1;
-}
-.task-mode-buttons button:disabled {
-  cursor: default;
-}
 .focus-task-tags {
   display: flex;
   flex: 1;
@@ -509,20 +566,6 @@ function restoreActionFocus() {
   color: var(--danger);
 }
 @container focus-timer (width < 520px) {
-  .focus-task-settings {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .focus-task-selection {
-    flex: none;
-  }
-  .focus-task-mode + .focus-task-selection {
-    padding-block-start: 8px;
-    padding-inline-start: 0;
-    border-block-start: 1px solid var(--line);
-    border-inline-start: 0;
-  }
   .focus-footer {
     flex-direction: column;
     align-items: stretch;
@@ -537,9 +580,8 @@ function restoreActionFocus() {
     flex-direction: column;
   }
   .focus-modes button,
-  .task-mode-buttons button,
   .focus-task-picker :deep(.n-base-selection-label),
-  .focus-task-picker :deep(.n-base-selection-tags),
+  .focus-subtask-options label,
   .focus-actions .n-button,
   .duration-presets .n-button {
     min-height: 44px;

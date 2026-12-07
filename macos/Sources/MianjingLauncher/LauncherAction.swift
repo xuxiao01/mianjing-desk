@@ -1,6 +1,10 @@
 import Foundation
 
 enum LauncherAction: String, CaseIterable {
+    case timerControl
+    case approveTimer
+    case disconnectTimer
+    case timeRecords
     case questions
     case notebooks
     case quit
@@ -9,6 +13,10 @@ enum LauncherAction: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .timerControl: "开始专注"
+        case .approveTimer: "允许连接"
+        case .disconnectTimer: "断开连接"
+        case .timeRecords: "打开时间记录"
         case .questions: "打开面经台"
         case .notebooks: "打开做题本"
         case .quit: "退出"
@@ -17,6 +25,10 @@ enum LauncherAction: String, CaseIterable {
 
     var systemImage: String? {
         switch self {
+        case .timerControl: "play.fill"
+        case .approveTimer: "link"
+        case .disconnectTimer: "xmark.circle"
+        case .timeRecords: "clock"
         case .questions: "book"
         case .notebooks: "note.text"
         case .quit: nil
@@ -26,7 +38,8 @@ enum LauncherAction: String, CaseIterable {
     func destination(from baseURL: URL) -> URL? {
         switch self {
         case .questions, .notebooks: baseURL.appendingPathComponent(rawValue)
-        case .quit: nil
+        case .timeRecords: baseURL.appendingPathComponent("time-records")
+        case .timerControl, .approveTimer, .disconnectTimer, .quit: nil
         }
     }
 }

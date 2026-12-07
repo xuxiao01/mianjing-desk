@@ -51,7 +51,7 @@ async function follow(path: string) {
   expect(router.currentRoute.value.path).toBe(path);
 }
 
-async function selectFocusTask(value: string | string[]) {
+async function selectFocusTask(value: string) {
   page.getComponent(NSelect).vm.$emit('update:value', value);
   await nextTick();
 }
@@ -97,6 +97,7 @@ function chooseTaskAction(label: string) {
 }
 
 async function renameThroughDialog(title: string) {
+  await vi.waitFor(() => expect(document.querySelector('#focus-task-new-title')).not.toBeNull());
   const editor = document.querySelector<HTMLInputElement>('#focus-task-new-title')!;
   expect(editor).toBeTruthy();
   editor.value = title;
@@ -163,7 +164,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
     [...document.querySelectorAll('[role="menuitem"]')].map((item) =>
       item.getAttribute('aria-disabled'),
     ),
-  ).toEqual(['true', 'true']);
+  ).toEqual(['true', 'true', 'true']);
   await taskMenu('复习图论').trigger('keydown', { key: 'Escape' });
   expect(taskMenu('复习图论').attributes('aria-expanded')).toBe('false');
   expect(page.get('.task-note').text()).toBe('专注中 · 本轮 00:00:00');
@@ -229,17 +230,22 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
 
 it('多任务使用同一个任务清单，分配后时长和统计来自同一条记录', async () => {
   await openPage('/time-records/tasks');
-  await addTask('练习排序');
-  await addTask('复习网络');
+  await addTask('算法复习');
+  for (const name of ['练习排序', '复习网络']) {
+    await openTaskMenu('算法复习');
+    chooseTaskAction('添加子任务');
+    await renameThroughDialog(name);
+  }
+  expect(page.get('[aria-label="算法复习的子任务"]').text()).toContain('练习排序');
   await follow('/time-records');
-  await click('多任务');
   const taskOptions = page.getComponent(NSelect).props('options') ?? [];
   expect(taskOptions.map(({ label }) => label)).toEqual(
-    expect.arrayContaining(['练习排序', '复习网络']),
+    expect.arrayContaining(['算法复习 / 练习排序', '算法复习 / 复习网络']),
   );
-  await selectFocusTask(taskOptions.map(({ value }) => value as string));
+  await selectFocusTask(taskOptions.find(({ label }) => label === '算法复习')!.value as string);
   await click('开始专注');
   await follow('/time-records/tasks');
+  await page.get('[aria-label="展开 算法复习的子任务"]').trigger('click');
   for (const title of ['练习排序', '复习网络']) {
     expect(page.get<HTMLButtonElement>(`[aria-label="完成 ${title}"]`).element.disabled).toBe(true);
   }
@@ -257,7 +263,37 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   expect(page.get('.focus-history').text()).toContain('练习排序 · 6 秒');
 
   await follow('/time-records/tasks');
-  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['6 秒', '6 秒']);
+  await page.get('[aria-label="展开 算法复习的子任务"]').trigger('click');
+  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
+    '12 秒',
+    '6 秒',
+    '6 秒',
+  ]);
+  await openTaskMenu('算法复习');
+  expect(document.querySelector('[role="menuitem"][aria-disabled="true"]')?.textContent).toContain(
+    '请先删除子任务',
+  );
+  await taskMenu('算法复习').trigger('keydown', { key: 'Escape' });
+  await openTaskMenu('练习排序');
+  chooseTaskAction('删除');
+  await vi.waitFor(() => expect(document.querySelector('.n-dialog')).not.toBeNull());
+  clickConfirmation('删除');
+  await vi.waitFor(() =>
+    expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['12 秒', '6 秒']),
+  );
+  expect(readFocusRecords()[0]?.parentTask?.title).toBe('算法复习');
+  expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
+  await page.get('[aria-label="完成 复习网络"]').trigger('click');
+  expect(page.get('[aria-label="待办任务"]').text()).toContain('子任务 1/1');
+  expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(false);
+  await page.get('[aria-label="完成 算法复习"]').trigger('click');
+  expect(page.get('[aria-label="已完成任务"]').text()).toContain('算法复习');
+  expect(page.get<HTMLButtonElement>('[aria-label="恢复待办 复习网络"]').element.disabled).toBe(
+    true,
+  );
+  await page.get('[aria-label="恢复待办 算法复习"]').trigger('click');
+  await page.get('[aria-label="恢复待办 复习网络"]').trigger('click');
+  expect(page.get('[aria-label="待办任务"]').text()).toContain('子任务 0/1');
   await follow('/time-records');
   await follow('/time-records/stats');
   expect(page.get('.weekly-metrics').text()).toContain('12 秒');
@@ -309,6 +345,48 @@ it('另一个标签页完成任务后，清单与任务选择同步更新', asyn
   expect(page.getComponent(NSelect).props('value')).toBe('');
   await follow('/time-records/tasks');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain(task.title);
+});
+
+it('父任务按历史分配份额累计，原记录和全站统计不重复计时', async () => {
+  const parent = { id: 'project', title: '项目' };
+  const child = { id: 'project-child', title: '个人-项目' };
+  const other = { id: 'outside', title: '其他事项' };
+  const now = Date.now();
+  for (const [task, parentId, createdAt] of [
+    [parent, null, now],
+    [child, parent.id, now - 1],
+    [other, null, now - 2],
+  ] as const) {
+    localStorage.setItem(
+      focusTaskPrefix + task.id,
+      JSON.stringify({ ...task, parentId, createdAt, completedAt: null }),
+    );
+  }
+  saveFocusRecord({
+    id: 'project-mixed-history',
+    mode: 'count-up',
+    openedAt: now - 10_000,
+    endedAt: now,
+    elapsedMs: 10_000,
+    status: 'completed',
+    reward: tomatoFor(10_000),
+    allocations: [
+      { ...child, percent: 40 },
+      { ...other, percent: 60 },
+    ],
+    parentTask: { ...parent, elapsedMs: 4000 },
+  });
+  await openPage('/time-records/tasks');
+  await page.get('[aria-label="展开 项目的子任务"]').trigger('click');
+  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
+    '4 秒',
+    '4 秒',
+    '6 秒',
+  ]);
+  await follow('/time-records');
+  await follow('/time-records/stats');
+  expect(page.get('.weekly-metrics').text()).toContain('10 秒');
+  expect(page.get('.weekly-metrics').text()).toContain('0.5 枚');
 });
 
 it('累计时长按任务 ID 汇总，包含提前结束，删除和读取重试时同步更新', async () => {
