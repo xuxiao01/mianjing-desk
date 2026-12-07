@@ -6,7 +6,7 @@ import { h, nextTick } from 'vue';
 import TimeRecordsPage from './TimeRecordsPage.vue';
 import { minuteMs } from './focusModel';
 import { focusTaskPrefix } from './focusTasks';
-import { readFocusRecords, readFocusSession } from './focusStorage';
+import { readFocusRecords, readFocusSession, writeFocusSession } from './focusStorage';
 import { useFocusClock } from './useFocusTimer';
 
 let page: VueWrapper | undefined;
@@ -280,7 +280,7 @@ it('快捷增减以整秒调整并停在一秒，原位编辑支持撤销和键�
   expect(stored().records[0]?.elapsedMs).toBe(85_000);
 });
 
-it('可取消本轮子任务，零项禁止开始，一项和直接选子任务都记在父任务下', async () => {
+it('可取消本轮子任务，零项禁止开始，一项仍计入父任务', async () => {
   seedGroup(taskIds.slice(0, 2));
   await open();
   await select(project.id);
@@ -297,8 +297,16 @@ it('可取消本轮子任务，零项禁止开始，一项和直接选子任务�
   expect(allocation()).toBeNull();
   await click('保存记录');
   expect(stored().records[0]).toMatchObject({ task: testTasks[1], parentTask: project });
-  await select('algorithms');
-  expect(page!.find('.focus-subtasks').exists()).toBe(false);
+});
+
+it('恢复先前选中的子任务时，显示父任务且只勾选该子任务', async () => {
+  seedGroup(taskIds.slice(0, 2));
+  writeFocusSession({ ...readFocusSession(), selectedTaskId: 'algorithms' });
+  await open();
+  expect(page!.getComponent(NSelect).props('value')).toBe(project.id);
+  expect(stored().selectedTaskId).toBe(project.id);
+  expect(subtask('刷算法题').element).toHaveProperty('checked', true);
+  expect(subtask('复习八股').element).toHaveProperty('checked', false);
   await click('开始专注');
   await advance(3000);
   await click('结束并记录');

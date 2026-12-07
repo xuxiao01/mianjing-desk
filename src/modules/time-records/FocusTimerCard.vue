@@ -57,7 +57,7 @@ const tasksById = computed(() => new Map(props.tasks.map((task) => [task.id, tas
 const childrenByParent = computed(() => groupFocusChildren(props.tasks));
 const currentTask = computed(() => {
   const task = tasksById.value.get(session.value.selectedTaskId ?? '');
-  return !props.tasksUnavailable && task?.completedAt === null ? task : undefined;
+  return !props.tasksUnavailable && task?.completedAt === null && !task.parentId ? task : undefined;
 });
 const availableChildren = computed(() =>
   (childrenByParent.value.get(currentTask.value?.id ?? '') ?? []).filter(
@@ -72,13 +72,8 @@ const taskOptions = computed(() => {
   const options = [{ label: '自由专注', value: '' }];
   if (props.tasksUnavailable) return options;
   for (const task of props.tasks) {
-    if (task.completedAt !== null || (task.parentId && tasksById.value.has(task.parentId)))
-      continue;
-    options.push({ label: task.title, value: task.id });
-    for (const child of childrenByParent.value.get(task.id) ?? []) {
-      if (child.completedAt === null)
-        options.push({ label: task.title + ' / ' + child.title, value: child.id });
-    }
+    if (task.completedAt === null && !task.parentId)
+      options.push({ label: task.title, value: task.id });
   }
   return options;
 });
@@ -88,12 +83,26 @@ const noParticipants = computed(
 );
 const startBlocked = computed(() => missingTask.value || noParticipants.value);
 watch(
-  () => {
-    const task = tasksById.value.get(session.value.selectedTaskId ?? '');
-    return !locked.value && !props.tasksUnavailable && !!task && task.completedAt !== null;
-  },
-  (completed) => {
-    if (completed) selectTask('');
+  [() => session.value.selectedTaskId, tasksById, locked, () => props.tasksUnavailable],
+  ([id, tasks, roundLocked, unavailable]) => {
+    if (!id || roundLocked || unavailable) return;
+    const task = tasks.get(id);
+    if (!task) return;
+    if (task.completedAt !== null) {
+      selectTask('');
+      return;
+    }
+    if (!task.parentId) return;
+    const parent = tasks.get(task.parentId);
+    if (!parent || parent.parentId || parent.completedAt !== null) {
+      selectTask('');
+      return;
+    }
+    // A previously selected child stays selected within its parent's checklist.
+    const siblings = (childrenByParent.value.get(parent.id) ?? [])
+      .filter((child) => child.id !== task.id)
+      .map((child) => child.id);
+    selectTask(parent.id, siblings);
   },
   { immediate: true },
 );
@@ -134,17 +143,15 @@ function toggleRound() {
   if (!canStart.value) return;
   const task = currentTask.value;
   const hasSelection = availableChildren.value.length > 0;
-  const parent = hasSelection ? task : tasksById.value.get(task?.parentId ?? '');
-  toggle(task, hasSelection ? participants.value : undefined, parent);
+  toggle(task, hasSelection ? participants.value : undefined, hasSelection ? task : undefined);
 }
 
 watchEffect(
   () => {
     const selection = participants.value;
     const task = currentTask.value;
-    const parent = tasksById.value.get(task?.parentId ?? '');
     const selected = task?.title ?? '自由专注';
-    let label = parent ? `${parent.title} / ${selected}` : selected;
+    let label = selected;
     if (selection.length === 1) label = `${selected} / ${selection[0].title}`;
     if (selection.length > 1) label = `${selected} · ${selection.length} 项`;
     exposeFocusStart({
@@ -251,7 +258,7 @@ function restoreActionFocus() {
           :theme-overrides="taskSelectTheme"
           placement="top-start"
           aria-labelledby="focus-task-label"
-          @update:value="selectTask"
+          @update:value="selectTask($event)"
         />
       </div>
       <p v-if="locked && roundParent" class="focus-parent-note">父任务 · {{ roundParent.title }}</p>

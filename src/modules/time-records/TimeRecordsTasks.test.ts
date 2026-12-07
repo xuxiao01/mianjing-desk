@@ -241,9 +241,7 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   expect(page.get('[aria-label="算法复习的子任务"]').text()).toContain('练习排序');
   await follow('/time-records');
   const taskOptions = page.getComponent(NSelect).props('options') ?? [];
-  expect(taskOptions.map(({ label }) => label)).toEqual(
-    expect.arrayContaining(['算法复习 / 练习排序', '算法复习 / 复习网络']),
-  );
+  expect(taskOptions.map(({ label }) => label)).toEqual(['自由专注', '算法复习']);
   await selectFocusTask(taskOptions.find(({ label }) => label === '算法复习')!.value as string);
   await click('开始专注');
   await follow('/time-records/tasks');

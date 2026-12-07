@@ -393,9 +393,9 @@ function setMinutes(minutes: number) {
   if (!locked.value && isFocusMinutes(minutes)) updateSession({ minutes });
 }
 
-function selectTask(id: string) {
+function selectTask(id: string, excludedSubtaskIds?: string[]) {
   if (locked.value || id === (session.value.selectedTaskId ?? '')) return;
-  updateSession({ selectedTaskId: id || undefined, excludedSubtaskIds: undefined });
+  updateSession({ selectedTaskId: id || undefined, excludedSubtaskIds });
 }
 
 function excludeSubtasks(excludedSubtaskIds: string[]) {
