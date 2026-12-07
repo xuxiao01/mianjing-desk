@@ -204,7 +204,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
     elapsedMs: 4000,
   });
   expect(page!.get('.focus-metrics').text()).toContain('6 秒');
-  expect(page!.get('.focus-history').text()).toContain('任务 · 复习八股');
+  expect(page!.findAll('.history-duration').map((cell) => cell.text())).toEqual(['4 秒', '2 秒']);
 
   await select('');
   expect(page!.getComponent(NSelect).props('value')).toBe('');
@@ -364,12 +364,7 @@ it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
   ).toEqual(expectedDurations);
   await click('保存记录');
   expect(page!.get('.focus-metrics').text()).toContain('9 秒');
-  expect(
-    page!
-      .findAll('.focus-history tbody tr td:nth-child(2) .record-detail')
-      .slice(2)
-      .map((item) => item.text()),
-  ).toEqual(['刷算法题 · 0 秒', '复习八股 · 2 秒', '整理面经 · 7 秒']);
+  expect(page!.get('.history-duration').text()).toBe('9 秒');
   expect(page!.get('.record-tomato').text()).toContain('0.5 枚');
   expect(stored().records[0]?.elapsedMs).toBe(9317);
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([7, 19, 74]);
@@ -429,7 +424,7 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   expect(stored().records[0]).not.toHaveProperty('fixedTaskIds');
   expect(page!.get('.focus-metrics').text()).toContain('20 秒');
   expect(page!.get('.focus-metrics').text()).toContain('0.5 枚');
-  expect(page!.get('.focus-history').text()).toContain('刷算法题 · 12 秒');
+  expect(page!.get('.history-duration').text()).toBe('20 秒');
   expect(page!.findAll('.focus-history tbody tr')).toHaveLength(1);
 });
 
@@ -460,6 +455,8 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
   });
   await setDuration('minutes', '46');
   await click('保存记录');
+  expect(page!.get('.history-duration').text()).toBe('46 分钟');
+  expect(stored().records[0]).toMatchObject({ status: 'ended-early', reward: null });
   expect(page!.get('.focus-metrics').text()).toContain('71 分钟');
   expect(page!.get('.focus-metrics').text()).toContain('1 枚');
 

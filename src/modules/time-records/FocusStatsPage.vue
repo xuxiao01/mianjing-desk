@@ -4,6 +4,7 @@ import { NButton, NDatePicker } from 'naive-ui';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusStatsTrend from './FocusStatsTrend.vue';
+import FocusTaskStats from './FocusTaskStats.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
 import { minuteMs, tomatoGrades, tomatoLabels } from './focusModel';
 import {
@@ -21,10 +22,13 @@ import {
   type FocusCalendarPeriod,
   type FocusRange,
 } from './focusStats';
+import { summarizeTaskFocus } from './focusTaskStats';
+import { useFocusTasks } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
 const { records, now, statsTimeZone, readFailed, loadingRecords, reloadRecords, wakeClock } =
   useFocusTimer();
+const { tasks } = useFocusTasks();
 const statsConfig = {
   periods: [
     { value: 'week', label: '周' },
@@ -70,6 +74,9 @@ const weekly = computed(() => summarizeFocus(calendarRecords.value, weeklyRange.
 const weeklyTime = computed(() => focusDurationParts(weekly.value.elapsedMs));
 const selected = computed(() => summarizeFocus(calendarRecords.value, range.value));
 const buckets = computed(() => focusTrend(calendarRecords.value, range.value, granularity.value));
+const taskGroups = computed(() =>
+  summarizeTaskFocus(calendarRecords.value, range.value, tasks.value),
+);
 
 let dayRefresh: number | undefined;
 onMounted(() => {
@@ -264,6 +271,14 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
       />
       <p v-else class="stats-state" role="status">这段时间暂无学习记录</p>
     </section>
+
+    <section class="stats-card task-stats-card" aria-labelledby="task-stats-heading">
+      <header class="stats-header">
+        <h2 id="task-stats-heading">任务专注统计</h2>
+        <span>{{ labelRange(range) }}</span>
+      </header>
+      <FocusTaskStats :groups="taskGroups" />
+    </section>
   </template>
 </template>
 
@@ -371,7 +386,8 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
 .weekly-tomatoes dd {
   text-align: end;
 }
-.trend-card {
+.trend-card,
+.task-stats-card {
   margin-top: 16px;
 }
 .stats-segments {

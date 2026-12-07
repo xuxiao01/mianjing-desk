@@ -211,7 +211,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await follow('/time-records');
   await submitRecord('重试保存');
   expect(readFocusRecords()[0]?.task).toEqual({ id, title: '复习图论' });
-  expect(page.get('.focus-history').text()).toContain('任务 · 复习图论');
+  expect(page.get('.history-duration').text()).toBe('8 秒');
   await follow('/time-records/tasks');
   expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('8 秒');
   const complete = page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]');
@@ -260,7 +260,7 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   await nextTick();
   await submitRecord();
   expect(readFocusRecords()).toHaveLength(1);
-  expect(page.get('.focus-history').text()).toContain('练习排序 · 6 秒');
+  expect(page.get('.history-duration').text()).toBe('12 秒');
 
   await follow('/time-records/tasks');
   await page.get('[aria-label="展开 算法复习的子任务"]').trigger('click');
@@ -518,7 +518,7 @@ it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删
   await follow('/time-records');
   expect(page.getComponent(NSelect).props('value')).toBe('');
   expect(page.get('.focus-metrics').text()).toBe(metrics);
-  expect(page.get('.focus-history').text()).toContain('任务 · 旧任务名');
+  expect(page.findAll('.history-duration').map((cell) => cell.text())).toEqual(['5 秒', '1 分钟']);
 });
 
 it('已完成任务可改名，删除失败保留任务，确认重试后才移除', async () => {
