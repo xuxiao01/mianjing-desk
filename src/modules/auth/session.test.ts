@@ -157,8 +157,13 @@ describe('面经会话与权限', () => {
     '/notebooks/book-1/playground/extra',
     '/time-records/stats/extra',
     '/time-records/tasks/extra',
+    '/focus/mac-authorize/extra',
   ])('返回地址拒绝越界：%s', (value) => {
     expect(safeReturn(value)).toBe('/questions');
+  });
+  it('登录后保留 Mac 授权的挑战值', () => {
+    const target = `/focus/mac-authorize?challenge=${'a'.repeat(43)}`;
+    expect(safeReturn(target)).toBe(target);
   });
   it('返回地址保留题目、题本路径和查询参数', () => {
     expect(safeReturn('/notebooks')).toBe('/notebooks');

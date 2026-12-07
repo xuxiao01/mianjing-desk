@@ -1,0 +1,54 @@
+import { request } from '@/shared/api/http';
+import type { FocusMode, FocusRecord, FocusRound } from './focusModel';
+
+export interface AccountFocusSnapshot {
+  revision: number;
+  serverNow: number;
+  statsTimeZone: 'Asia/Shanghai';
+  phase: 'idle' | 'running' | 'paused' | 'review';
+  mode: FocusMode;
+  minutes: number;
+  selectedTaskId: string | null;
+  excludedSubtaskIds: string[];
+  round: FocusRound | null;
+  pending: FocusRecord | null;
+  editableDuration: boolean;
+}
+
+export type FocusAction =
+  | {
+      action: 'configure';
+      mode?: FocusMode;
+      minutes?: number;
+      selectedTaskId?: string | null;
+      excludedSubtaskIds?: string[];
+    }
+  | { action: 'start' }
+  | { action: 'pause' | 'resume' | 'finish' | 'discard'; roundId: string }
+  | { action: 'save'; roundId: string; elapsedMs: number; shares?: number[] };
+
+export interface FocusDevice {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const session = '/mianjing/focus-session';
+const devices = '/mianjing/focus-devices';
+
+export const focusAccountApi = {
+  status: (signal: AbortSignal) => request<AccountFocusSnapshot>(session, { signal }),
+  send: (action: FocusAction, revision: number) =>
+    request<{ session: AccountFocusSnapshot; record?: FocusRecord }>(session + '/actions', {
+      method: 'POST',
+      body: JSON.stringify({ ...action, revision }),
+    }),
+  authorize: (challenge: string) =>
+    request<null>(devices + '/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ challenge }),
+    }),
+  devices: (signal: AbortSignal) => request<FocusDevice[]>(devices, { signal }),
+  revoke: (id: string) =>
+    request<null>(devices + '/' + encodeURIComponent(id), { method: 'DELETE' }),
+};

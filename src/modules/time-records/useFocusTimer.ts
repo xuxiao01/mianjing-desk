@@ -4,6 +4,7 @@ import { queryClient } from '@/app/query-client';
 import { identity } from '@/modules/auth/session';
 import { personalApi, personalKeys } from '@/modules/personal/api';
 import { personalScope, requirePersonalScope } from '@/modules/personal/access';
+import { focusAccountApi, type AccountFocusSnapshot, type FocusAction } from './focusAccount';
 import { ApiError } from '@/shared/api/http';
 import {
   averageFocusShares,
@@ -39,9 +40,7 @@ import {
 } from './focusStorage';
 
 function readScopedSession(scope: typeof personalScope.value) {
-  return scope === null
-    ? emptyFocusSession()
-    : readFocusSession(scope === 'local' ? undefined : scope);
+  return scope === 'local' ? readFocusSession() : emptyFocusSession();
 }
 
 const session = shallowRef(readScopedSession(personalScope.value));
@@ -51,6 +50,118 @@ const lastRecord = shallowRef<FocusRecord | null>(null);
 const localReadFailed = ref(false);
 const saving = ref(false);
 const saveError = ref('');
+
+const cloud = computed(() => typeof personalScope.value === 'number');
+const accountStatus = ref<'loading' | 'ready' | 'offline'>('loading');
+const accountBusy = ref(false);
+const accountMessage = ref('');
+const statsTimeZone = computed(() => (cloud.value ? 'Asia/Shanghai' : undefined));
+const controlsBlocked = computed(
+  () => cloud.value && (accountStatus.value !== 'ready' || accountBusy.value),
+);
+let accountSnapshot: AccountFocusSnapshot | undefined;
+let anchor: { server: number; monotonic: number } | undefined;
+let activeRead: AbortController | undefined;
+let channel: BroadcastChannel | undefined;
+const channelName = 'mianjing.focus.account.v1';
+let accountGeneration = 0;
+
+function resetAccount() {
+  accountGeneration++;
+  activeRead?.abort();
+  activeRead = undefined;
+  accountSnapshot = undefined;
+  anchor = undefined;
+  accountStatus.value = 'loading';
+  accountBusy.value = false;
+  accountMessage.value = '';
+}
+
+function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false) {
+  const previous = accountSnapshot;
+  if (previous && snapshot.revision < previous.revision) return;
+  anchor = { server: snapshot.serverNow, monotonic: performance.now() };
+  accountStatus.value = 'ready';
+  now.value = snapshot.serverNow;
+  if (previous?.revision === snapshot.revision) return;
+  accountSnapshot = snapshot;
+  const keepDraft = !!snapshot.pending && snapshot.pending.id === session.value.pending?.id;
+  openReview ||= previous?.phase === 'running' && !!snapshot.pending && !snapshot.editableDuration;
+  session.value = {
+    mode: snapshot.mode,
+    minutes: snapshot.minutes,
+    selectedTaskId: snapshot.selectedTaskId ?? undefined,
+    excludedSubtaskIds: snapshot.excludedSubtaskIds,
+    round: snapshot.round,
+    pending: keepDraft ? session.value.pending : snapshot.pending,
+    durationDraft: keepDraft
+      ? session.value.durationDraft
+      : snapshot.pending && snapshot.editableDuration
+        ? {
+            ...draftFocusDuration(snapshot.pending.elapsedMs),
+            open: openReview && !snapshot.pending.allocations,
+          }
+        : undefined,
+    allocationDraft: keepDraft
+      ? session.value.allocationDraft
+      : snapshot.pending?.allocations
+        ? { fixedTaskIds: [], open: openReview }
+        : undefined,
+  };
+  if (previous?.round || previous?.pending)
+    void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
+  if (!keepDraft) saveError.value = '';
+}
+
+async function refreshAccount() {
+  const scope = personalScope.value;
+  if (typeof scope !== 'number' || activeRead || accountBusy.value) return;
+  const account = identity.value;
+  const read = new AbortController();
+  activeRead = read;
+  try {
+    const snapshot = await focusAccountApi.status(read.signal);
+    if (!read.signal.aborted && identity.value === account) applyAccountSnapshot(snapshot);
+  } catch {
+    if (!read.signal.aborted && identity.value === account) accountStatus.value = 'offline';
+  } finally {
+    if (activeRead === read) activeRead = undefined;
+  }
+}
+
+async function accountAction(input: FocusAction) {
+  const generation = accountGeneration;
+  if (!cloud.value || controlsBlocked.value || !accountSnapshot) return false;
+  activeRead?.abort();
+  activeRead = undefined;
+  accountBusy.value = true;
+  accountMessage.value = '';
+  try {
+    const result = await focusAccountApi.send(input, accountSnapshot.revision);
+    if (generation !== accountGeneration) return false;
+    applyAccountSnapshot(result.session, input.action === 'finish');
+    if (result.record) {
+      lastRecord.value = result.record;
+      void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
+    } else if (input.action === 'start') {
+      lastRecord.value = null;
+    }
+    channel?.postMessage('refresh');
+    return true;
+  } catch (error) {
+    if (generation !== accountGeneration) return false;
+    accountMessage.value = error instanceof Error ? error.message : '计时操作失败，请重试';
+    accountBusy.value = false;
+    if (error instanceof ApiError && error.status === 409) await refreshAccount();
+    else if (!(error instanceof ApiError) || error.status === 0 || error.status >= 500) {
+      accountStatus.value = 'offline';
+      void refreshAccount();
+    }
+    return false;
+  } finally {
+    if (generation === accountGeneration) accountBusy.value = false;
+  }
+}
 
 const running = computed(() => typeof session.value.round?.runningSince === 'number');
 const locked = computed(() => !!(session.value.round || session.value.pending));
@@ -71,7 +182,9 @@ const durationDraft = computed(() => session.value.durationDraft);
 const reviewOpen = computed(
   () => allocationDraft.value?.open ?? durationDraft.value?.open ?? false,
 );
-const reviewLocked = computed(() => saving.value || !!session.value.submitted);
+const reviewLocked = computed(
+  () => saving.value || controlsBlocked.value || !!session.value.submitted,
+);
 const reviewRecord = computed(() => {
   const pending = session.value.pending;
   if (!pending || !durationDraft.value || session.value.submitted) return pending;
@@ -111,7 +224,7 @@ const progress = computed(() =>
 function updateSession(changes: Partial<FocusSession>) {
   session.value = { ...session.value, ...changes };
   const scope = personalScope.value;
-  if (scope !== null) writeFocusSession(session.value, scope === 'local' ? undefined : scope);
+  if (scope === 'local') writeFocusSession(session.value);
 }
 
 function reloadLocalRecords() {
@@ -160,51 +273,36 @@ async function retrySave() {
   const scope = personalScope.value;
   if (!record || scope === null || saving.value) return;
   saveError.value = '';
-  if (!session.value.submitted) updateSession({ pending: record, submitted: true });
-
-  if (scope === 'local') {
+  if (typeof scope === 'number') {
+    if (controlsBlocked.value) return;
+    const account = identity.value;
+    saving.value = true;
     try {
-      acceptSavedRecord(saveFocusRecord(record));
-    } catch {
-      saveError.value = '学习记录保存失败，本轮用时已保留。';
+      const completed = await accountAction({
+        action: 'save',
+        roundId: record.id,
+        elapsedMs: record.elapsedMs,
+        shares: record.allocations?.map(({ percent }) => percent),
+      });
+      if (!completed && identity.value === account && session.value.pending?.id === record.id) {
+        saveError.value = accountMessage.value || '学习记录保存失败，本轮用时已保留。';
+      }
+    } finally {
+      if (identity.value === account) saving.value = false;
     }
     return;
   }
-
-  saving.value = true;
-  const account = identity.value;
-  const isCurrent = () => identity.value === account;
+  if (!session.value.submitted) updateSession({ pending: record, submitted: true });
   try {
-    if (record.openedAt === null) throw new Error('本轮缺少开始时间');
-    const saved = await personalApi.saveRecord(record.id, {
-      openedAt: record.openedAt,
-      endedAt: record.endedAt,
-      elapsedMs: record.elapsedMs,
-      mode: record.mode,
-      status: record.status,
-      ...(record.task?.id && { task: { id: record.task.id, title: record.task.title } }),
-      ...(record.allocations && { allocations: record.allocations }),
-      ...(record.parentTask && { parentTask: record.parentTask }),
-    });
-    if (!isCurrent()) return;
-    acceptSavedRecord(saved);
-    void queryClient.invalidateQueries({ queryKey: personalKeys.records(scope) });
-  } catch (failure) {
-    if (!isCurrent()) return;
-    if (failure instanceof ApiError && failure.status === 410) {
-      acceptSavedRecord(deletedFocusRecord);
-      saveError.value = '本轮专注记录已删除。';
-      void queryClient.invalidateQueries({ queryKey: personalKeys.records(scope) });
-    } else {
-      saveError.value = '学习记录保存失败，本轮用时已保留。';
-    }
-  } finally {
-    if (isCurrent()) saving.value = false;
+    acceptSavedRecord(saveFocusRecord(record));
+  } catch {
+    saveError.value = '学习记录保存失败，本轮用时已保留。';
   }
 }
 
 function discardPending() {
   if (!session.value.pending || saving.value) return;
+  if (cloud.value) return accountAction({ action: 'discard', roundId: session.value.pending.id });
   clearPending();
   saveError.value = '';
 }
@@ -310,6 +408,12 @@ function finish(
 }
 
 function refreshClock(timestamp = Date.now()) {
+  if (cloud.value) {
+    now.value = anchor
+      ? anchor.server + Math.max(0, performance.now() - anchor.monotonic)
+      : timestamp;
+    return;
+  }
   now.value = timestamp;
   const { mode, round } = session.value;
   if (mode !== 'countdown' || !round || round.runningSince === null) return;
@@ -340,9 +444,8 @@ function restoreClock() {
     } catch {
       // A running round can continue while record storage is unavailable.
     }
-  } else if (session.value.pending && !allocationDraft.value && !durationDraft.value) {
-    void retrySave();
   }
+  if (typeof scope === 'number') void refreshAccount();
   wakeClock();
 }
 
@@ -350,6 +453,7 @@ export function useFocusClock() {
   watch(
     personalScope,
     (scope) => {
+      resetAccount();
       session.value = readScopedSession(scope);
       localRecords.value = [];
       localReadFailed.value = false;
@@ -362,12 +466,34 @@ export function useFocusClock() {
     { flush: 'sync' },
   );
 
+  let poll: number | undefined;
+  function refreshView() {
+    wakeClock();
+    void refreshAccount();
+  }
+  function schedulePoll() {
+    poll = window.setTimeout(
+      () => {
+        refreshView();
+        schedulePoll();
+      },
+      document.hidden ? 15_000 : 3_000,
+    );
+  }
+
   onMounted(() => {
+    resetAccount();
     session.value = readScopedSession(personalScope.value);
     restoreClock();
-    document.addEventListener('visibilitychange', wakeClock);
-    window.addEventListener('pageshow', wakeClock);
+    document.addEventListener('visibilitychange', refreshView);
+    window.addEventListener('pageshow', refreshView);
+    window.addEventListener('online', refreshView);
     window.addEventListener('storage', syncRecords);
+    if (typeof window.BroadcastChannel === 'function') {
+      channel = new window.BroadcastChannel(channelName);
+      channel.onmessage = refreshView;
+    }
+    schedulePoll();
   });
 
   watchEffect((onCleanup) => {
@@ -377,29 +503,45 @@ export function useFocusClock() {
   });
 
   onUnmounted(() => {
-    document.removeEventListener('visibilitychange', wakeClock);
-    window.removeEventListener('pageshow', wakeClock);
+    resetAccount();
+    window.clearTimeout(poll);
+    channel?.close();
+    channel = undefined;
+    document.removeEventListener('visibilitychange', refreshView);
+    window.removeEventListener('pageshow', refreshView);
+    window.removeEventListener('online', refreshView);
     window.removeEventListener('storage', syncRecords);
   });
 }
 
 function setMode(mode: FocusMode) {
   if (locked.value || session.value.mode === mode) return;
+  if (cloud.value) return void accountAction({ action: 'configure', mode });
   lastRecord.value = null;
   updateSession({ mode });
 }
 
 function setMinutes(minutes: number) {
-  if (!locked.value && isFocusMinutes(minutes)) updateSession({ minutes });
+  if (locked.value || !isFocusMinutes(minutes)) return;
+  if (cloud.value) return void accountAction({ action: 'configure', minutes });
+  updateSession({ minutes });
 }
 
 function selectTask(id: string, excludedSubtaskIds?: string[]) {
   if (locked.value || id === (session.value.selectedTaskId ?? '')) return;
+  if (cloud.value)
+    return void accountAction({
+      action: 'configure',
+      selectedTaskId: id || null,
+      excludedSubtaskIds,
+    });
   updateSession({ selectedTaskId: id || undefined, excludedSubtaskIds });
 }
 
 function excludeSubtasks(excludedSubtaskIds: string[]) {
-  if (!locked.value) updateSession({ excludedSubtaskIds });
+  if (locked.value) return;
+  if (cloud.value) return void accountAction({ action: 'configure', excludedSubtaskIds });
+  updateSession({ excludedSubtaskIds });
 }
 
 function toggle(
@@ -408,6 +550,13 @@ function toggle(
   parentTask?: FocusTaskSnapshot,
 ) {
   if (personalScope.value === null) return;
+  if (cloud.value) {
+    const round = session.value.round;
+    if (round)
+      return void accountAction({ action: running.value ? 'pause' : 'resume', roundId: round.id });
+    if (!locked.value) void accountAction({ action: 'start' });
+    return;
+  }
   const timestamp = Date.now();
   const wasActive = !!session.value.round;
   refreshClock(timestamp);
@@ -449,9 +598,12 @@ function toggle(
   });
 }
 
-export const focusClockControl = { session, roundTasks, roundParent, toggle };
-
 function endRound() {
+  if (cloud.value) {
+    const round = session.value.round;
+    if (round) void accountAction({ action: 'finish', roundId: round.id });
+    return;
+  }
   const timestamp = Date.now();
   refreshClock(timestamp);
   const { mode, round } = session.value;
@@ -466,13 +618,13 @@ function endRound() {
 }
 
 export function useFocusTimer() {
-  const cloud = computed(() => typeof personalScope.value === 'number');
   const remote = useQuery(
     {
       queryKey: computed(() => personalKeys.records(personalScope.value)),
       queryFn: ({ signal }) => personalApi.records(signal),
       enabled: cloud,
       refetchOnWindowFocus: true,
+      refetchInterval: 3000,
     },
     queryClient,
   );
@@ -488,6 +640,12 @@ export function useFocusTimer() {
   return {
     session,
     now,
+    cloud,
+    accountStatus,
+    accountMessage,
+    controlsBlocked,
+    statsTimeZone,
+    refreshAccount,
     running,
     locked,
     roundTask,

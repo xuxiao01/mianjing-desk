@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, provide, onMounted, onUnmounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { NConfigProvider, NDialogProvider, NMessageProvider, zhCN, dateZhCN } from 'naive-ui';
 import type { GlobalThemeOverrides } from 'naive-ui';
 import { palette } from '@/styles/palette';
@@ -8,18 +8,13 @@ import DeskLayout from '@/layouts/DeskLayout.vue';
 import ReadingLayout from '@/layouts/ReadingLayout.vue';
 import { useCatalog } from '@/modules/cloud/queries';
 import { syncSession } from '@/modules/auth/session';
-import { useFocusCompanion } from '@/modules/time-records/focusCompanion';
 import { useFocusClock } from '@/modules/time-records/useFocusTimer';
 
 import { companyCatalogKey } from '@/shared/composables/useCompanyCatalog';
 const { data } = useCatalog();
 const route = useRoute();
-const router = useRouter();
 useFocusClock();
-useFocusCompanion(() => {
-  void router.push('/time-records');
-  if (typeof window.focus === 'function') window.focus();
-});
+
 provide(
   companyCatalogKey,
   computed(() => ({

@@ -4,6 +4,7 @@ import {
   calendarFocusRange,
   dateFocusGranularity,
   dateFocusRange,
+  focusCalendarDay,
   focusTrend,
   formatFocusDuration,
   summarizeFocus,
@@ -26,6 +27,12 @@ function session(endedAt: number, minutes: number, endedEarly = false): FocusRec
 }
 
 describe('统计日期口径', () => {
+  it('账号统计在北京时间午夜切日', () => {
+    const midnight = Date.UTC(2026, 11, 6, 16);
+    expect(focusCalendarDay(midnight - 1, 'Asia/Shanghai')).toBe(day(2026, 12, 6));
+    expect(focusCalendarDay(midnight, 'Asia/Shanghai')).toBe(day(2026, 12, 7));
+  });
+
   it('按本地周一切周，跨年周仍然有七天', () => {
     const current = calendarFocusRange(day(2027, 1, 3, 23), 'week');
     expect(current).toEqual({ start: day(2026, 12, 28), end: day(2027, 1, 4) });

@@ -5,18 +5,19 @@ final class LauncherPanelState: ObservableObject {
     @Published private(set) var focusedAction: LauncherAction?
     @Published var openFailed = false
     @Published var focus: FocusSnapshot?
+    @Published var signedIn = false
     @Published var awaitingApproval = false
-    @Published var waitingForCommand = false
-    @Published var commandFailed = false
-    @Published var originName = ""
+    @Published var working = false
+    @Published var offline = false
+    @Published var message: String?
 
     var actions: [LauncherAction] {
         let timer: [LauncherAction]
-        if awaitingApproval { timer = [.approveTimer] }
-        else if waitingForCommand { timer = [] }
+        if !signedIn { timer = [.loginTimer] }
+        else if working || offline || focus == nil { timer = [] }
         else { timer = [.timerControl] }
         return timer + [.timeRecords, .questions, .notebooks]
-            + (focus == nil ? [] : [.disconnectTimer]) + [.quit]
+            + (signedIn && !working ? [.logoutTimer] : []) + [.quit]
     }
 
     var controlTitle: String {
@@ -52,33 +53,26 @@ struct LauncherPanel: View {
     var body: some View {
         VStack(spacing: 2) {
             VStack(alignment: .leading, spacing: 5) {
-                if state.awaitingApproval {
-                    Text("连接\(state.originName)的计时？")
+                if let focus = state.focus {
+                    Text(focus.taskLabel)
                         .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(2)
                         .padding(.horizontal, 10)
-                    command(.approveTimer)
-                } else {
-                    if let focus = state.focus {
-                        Text(focus.label ?? "网页计时")
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(2)
-                            .padding(.horizontal, 10)
-                    }
-                    if state.waitingForCommand {
-                        Text("等待网页确认…")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 42)
-                    } else {
-                        command(.timerControl)
-                    }
-                    if state.commandFailed {
-                        Text("计时没有切换，请在网页查看。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                    }
+                }
+                if state.awaitingApproval || state.working || (state.signedIn && state.focus == nil && !state.offline) {
+                    Text(state.awaitingApproval ? "请在浏览器完成授权…" : "正在同步账号计时…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                }
+                if state.actions.contains(.loginTimer) { command(.loginTimer) }
+                if state.actions.contains(.timerControl) { command(.timerControl) }
+                if let message = state.message {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,7 +90,7 @@ struct LauncherPanel: View {
                     .padding(.vertical, 4)
             }
             Divider().padding(.vertical, 4)
-            if state.focus != nil { command(.disconnectTimer) }
+            if state.actions.contains(.logoutTimer) { command(.logoutTimer) }
             command(.quit)
         }
         .padding(8)

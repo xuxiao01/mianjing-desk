@@ -11,6 +11,8 @@ import {
   dateFocusGranularity,
   dateFocusRange,
   focusDurationParts,
+  focusCalendarDay,
+  recordsOnFocusCalendar,
   focusTrend,
   formatFocusDuration,
   localDay,
@@ -21,7 +23,8 @@ import {
 } from './focusStats';
 import { useFocusTimer } from './useFocusTimer';
 
-const { records, now, readFailed, loadingRecords, reloadRecords, wakeClock } = useFocusTimer();
+const { records, now, statsTimeZone, readFailed, loadingRecords, reloadRecords, wakeClock } =
+  useFocusTimer();
 const statsConfig = {
   periods: [
     { value: 'week', label: '周' },
@@ -45,7 +48,8 @@ const offset = ref(0);
 const dateMode = ref<'day' | 'range'>('day');
 const pickedDay = ref<number | null>(null);
 const pickedRange = ref<[number, number] | null>(null);
-const today = computed(() => localDay(now.value));
+const today = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
+const calendarRecords = computed(() => recordsOnFocusCalendar(records.value, statsTimeZone.value));
 const selectedDay = computed(() => pickedDay.value ?? today.value);
 const selectedDates = computed<[number, number]>(
   () => pickedRange.value ?? [selectedDay.value, selectedDay.value],
@@ -62,10 +66,10 @@ const granularity = computed(() => {
   if (period.value === 'year') return 'month';
   return period.value === 'date' ? dateFocusGranularity(range.value) : 'day';
 });
-const weekly = computed(() => summarizeFocus(records.value, weeklyRange.value));
+const weekly = computed(() => summarizeFocus(calendarRecords.value, weeklyRange.value));
 const weeklyTime = computed(() => focusDurationParts(weekly.value.elapsedMs));
-const selected = computed(() => summarizeFocus(records.value, range.value));
-const buckets = computed(() => focusTrend(records.value, range.value, granularity.value));
+const selected = computed(() => summarizeFocus(calendarRecords.value, range.value));
+const buckets = computed(() => focusTrend(calendarRecords.value, range.value, granularity.value));
 
 let dayRefresh: number | undefined;
 onMounted(() => {

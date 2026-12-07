@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Pause, Play } from 'lucide-vue-next';
 import { NButton, NInputNumber, NSelect, useDialog, type SelectProps } from 'naive-ui';
 import { palette } from '@/styles/palette';
-import { exposeFocusStart } from './focusCompanion';
 import FocusRecordDialog from './FocusRecordDialog.vue';
 import {
   focusModeLabels,
@@ -30,6 +29,11 @@ const taskSelectTheme: SelectProps['themeOverrides'] = {
 };
 const {
   session,
+  cloud,
+  accountStatus,
+  accountMessage,
+  controlsBlocked,
+  refreshAccount,
   locked,
   roundTasks,
   roundParent,
@@ -146,24 +150,6 @@ function toggleRound() {
   toggle(task, hasSelection ? participants.value : undefined, hasSelection ? task : undefined);
 }
 
-watchEffect(
-  () => {
-    const selection = participants.value;
-    const task = currentTask.value;
-    const selected = task?.title ?? '自由专注';
-    let label = selected;
-    if (selection.length === 1) label = `${selected} / ${selection[0].title}`;
-    if (selection.length > 1) label = `${selected} · ${selection.length} 项`;
-    exposeFocusStart({
-      label,
-      allowed: canStart.value,
-      start: toggleRound,
-    });
-  },
-  { flush: 'sync' },
-);
-onUnmounted(() => exposeFocusStart());
-
 function changeDuration(value: number | null) {
   minutesInput.value = value;
   if (isFocusMinutes(value)) setMinutes(value);
@@ -193,7 +179,7 @@ function restoreActionFocus() {
           v-for="mode in focusModes"
           :key="mode"
           type="button"
-          :disabled="locked"
+          :disabled="locked || controlsBlocked"
           :aria-pressed="session.mode === mode"
           @click="setMode(mode)"
         >
@@ -221,7 +207,7 @@ function restoreActionFocus() {
           :value="minutesInput"
           :min="1"
           :step="1"
-          :disabled="locked"
+          :disabled="locked || controlsBlocked"
           :input-props="{ id: 'focus-duration', inputmode: 'numeric' }"
           @update:value="changeDuration"
         />
@@ -233,7 +219,7 @@ function restoreActionFocus() {
           :key="preset"
           :type="minutesInput === preset ? 'primary' : 'default'"
           :aria-pressed="minutesInput === preset"
-          :disabled="locked"
+          :disabled="locked || controlsBlocked"
           @click="changeDuration(preset)"
         >
           {{ preset }} 分钟
@@ -255,6 +241,7 @@ function restoreActionFocus() {
           class="focus-task-picker"
           :value="currentTask?.id ?? (missingTask ? null : '')"
           :options="taskOptions"
+          :disabled="controlsBlocked"
           :theme-overrides="taskSelectTheme"
           placement="top-start"
           aria-labelledby="focus-task-label"
@@ -269,6 +256,7 @@ function restoreActionFocus() {
             <input
               type="checkbox"
               :checked="!excluded.has(child.id)"
+              :disabled="controlsBlocked"
               @change="toggleSubtask(child.id)"
             />
             <span>{{ child.title }}</span>
@@ -280,6 +268,18 @@ function restoreActionFocus() {
       </p>
     </div>
 
+    <p v-if="cloud && accountStatus === 'loading'" class="focus-status" role="status">
+      正在同步本轮专注…
+    </p>
+    <p
+      v-else-if="cloud && accountStatus === 'offline'"
+      class="focus-status focus-error"
+      role="status"
+    >
+      账号计时暂时离线。
+      <NButton text @click="refreshAccount">重试同步</NButton>
+    </p>
+    <p v-if="accountMessage" class="focus-status focus-error" role="alert">{{ accountMessage }}</p>
     <slot />
 
     <div class="focus-footer">
@@ -304,18 +304,27 @@ function restoreActionFocus() {
             <NButton
               ref="continueButton"
               type="primary"
-              :disabled="saving"
+              :disabled="saving || controlsBlocked"
               @click="setReviewOpen(true)"
             >
               {{ allocationDraft ? '继续分配' : '继续确认' }}
             </NButton>
-            <NButton :disabled="saving" @click="confirmDiscard">放弃本轮</NButton>
+            <NButton :disabled="saving || controlsBlocked" @click="confirmDiscard"
+              >放弃本轮</NButton
+            >
           </template>
           <template v-else>
-            <NButton type="primary" :loading="saving" :disabled="saving" @click="retrySave">
+            <NButton
+              type="primary"
+              :loading="saving"
+              :disabled="saving || controlsBlocked"
+              @click="retrySave"
+            >
               重试保存
             </NButton>
-            <NButton :disabled="saving" @click="confirmDiscard">放弃本轮</NButton>
+            <NButton :disabled="saving || controlsBlocked" @click="confirmDiscard"
+              >放弃本轮</NButton
+            >
           </template>
         </div>
       </template>
@@ -325,7 +334,7 @@ function restoreActionFocus() {
             ref="primaryButton"
             class="focus-primary"
             type="primary"
-            :disabled="!session.round && !canStart"
+            :disabled="controlsBlocked || (!session.round && !canStart)"
             @click="toggleRound"
           >
             <template #icon>
@@ -334,7 +343,7 @@ function restoreActionFocus() {
             </template>
             {{ primaryLabel }}
           </NButton>
-          <NButton v-if="session.round" @click="endRound">
+          <NButton v-if="session.round" :disabled="controlsBlocked" @click="endRound">
             {{ countdown ? '结束本轮' : '结束并记录' }}
           </NButton>
         </div>

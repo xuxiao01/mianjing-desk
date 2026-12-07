@@ -128,3 +128,26 @@ export function formatFocusDuration(elapsedMs: number): string {
     .map(({ value, unit }) => `${value} ${unit}`)
     .join(' ');
 }
+
+// Convert the account's calendar date to a local calendar value for the date picker and chart.
+export function focusCalendarDay(timestamp: number, timeZone?: string): number {
+  if (!timeZone) return localDay(timestamp);
+  if (timeZone === 'Asia/Shanghai') {
+    // All account focus records are contemporary. UTC+08:00 is constant for this range.
+    const shifted = new Date(timestamp + 8 * 60 * minuteMs);
+    return new Date(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate(),
+    ).getTime();
+  }
+  return localDay(timestamp);
+}
+
+export function recordsOnFocusCalendar(records: readonly FocusRecord[], timeZone?: string) {
+  if (!timeZone) return records;
+  return records.map((record) => ({
+    ...record,
+    endedAt: focusCalendarDay(record.endedAt, timeZone),
+  }));
+}

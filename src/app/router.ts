@@ -7,6 +7,11 @@ export const router = createRouter({
       component: () => import('@/modules/auth/LoginPage.vue'),
       meta: { title: '登录', public: true },
     },
+    {
+      path: '/focus/mac-authorize',
+      component: () => import('@/modules/preferences/MacFocusAuthorization.vue'),
+      meta: { title: '登录 Mac 菜单栏', standalone: true },
+    },
     { path: '/', redirect: '/questions' },
     {
       path: '/notebooks/:id/playground',

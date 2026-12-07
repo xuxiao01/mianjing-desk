@@ -49,7 +49,7 @@ struct LauncherTests {
         let state = LauncherPanelState()
 
         #expect(state.focusedAction == nil)
-        for action in [LauncherAction.timerControl, .timeRecords, .questions, .notebooks, .quit, .timerControl] {
+        for action in [LauncherAction.loginTimer, .timeRecords, .questions, .notebooks, .quit, .loginTimer] {
             state.moveFocus(backward: false)
             #expect(state.focusedAction == action)
         }

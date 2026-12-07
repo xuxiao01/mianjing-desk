@@ -1,8 +1,54 @@
 <script setup lang="ts">
-import { NButton } from 'naive-ui';
+import { NButton, useDialog, useMessage } from 'naive-ui';
+import { useQuery } from '@tanstack/vue-query';
+import { queryClient } from '@/app/query-client';
+import { canEdit, identity } from '@/modules/auth/session';
+import { computed, ref } from 'vue';
+import { focusAccountApi } from '@/modules/time-records/focusAccount';
 import PageHeading from '@/shared/components/PageHeading.vue';
 
 const isMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints < 2;
+
+const message = useMessage();
+const dialog = useDialog();
+const revoking = ref(false);
+const {
+  data: devices,
+  isError,
+  isPending,
+  refetch,
+} = useQuery(
+  {
+    queryKey: computed(() => ['focus-devices', identity.value?.user?.id]),
+    queryFn: ({ signal }) => focusAccountApi.devices(signal),
+    enabled: canEdit,
+  },
+  queryClient,
+);
+const expiry = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' });
+
+function revoke(id: string) {
+  dialog.warning({
+    title: '撤销这台 Mac 的授权？',
+    content: '撤销后，这台 Mac 需要重新登录才能控制计时。',
+    positiveText: '撤销授权',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      if (revoking.value) return false;
+      revoking.value = true;
+      try {
+        await focusAccountApi.revoke(id);
+        await refetch();
+        return true;
+      } catch {
+        message.error('撤销授权失败，请重试。');
+        return false;
+      } finally {
+        revoking.value = false;
+      }
+    },
+  });
+}
 </script>
 
 <template>
@@ -22,6 +68,16 @@ const isMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints <
       </template>
       <p v-else class="muted">请在 Mac 上使用这个设置。</p>
     </section>
+    <section v-if="canEdit" class="menu-bar-card device-card" aria-labelledby="devices-title">
+      <h2 id="devices-title">已授权的 Mac</h2>
+      <p v-if="isError">暂时无法读取授权。 <NButton text @click="refetch()">重试</NButton></p>
+      <p v-else-if="isPending" role="status">正在读取授权…</p>
+      <p v-else-if="!devices?.length">暂无授权设备。可从 Mac 菜单栏打开登录。</p>
+      <div v-for="device in devices" :key="device.id" class="menu-bar-actions">
+        <span>Mac 菜单栏 · {{ expiry.format(device.expiresAt) }} 到期</span>
+        <NButton size="small" :disabled="revoking" @click="revoke(device.id)">撤销授权</NButton>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -33,6 +89,9 @@ const isMac = navigator.platform.startsWith('Mac') && navigator.maxTouchPoints <
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+.device-card {
+  margin-top: 16px;
 }
 .menu-bar-card h2 {
   margin: 0;

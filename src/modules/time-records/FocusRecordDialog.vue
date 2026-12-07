@@ -15,6 +15,7 @@ const {
   reviewOpen,
   reviewRecord,
   reviewLocked,
+  controlsBlocked,
   saving,
   saveError,
   retrySave,
@@ -142,7 +143,7 @@ function averageRemaining() {
 }
 
 async function saveRecord() {
-  if (!reviewRecord.value || saving.value) return;
+  if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
   finishSlider();
   editStart.value = null;
   await retrySave();
@@ -390,7 +391,7 @@ function adjustDuration(delta: number) {
             attr-type="submit"
             type="primary"
             :loading="saving"
-            :disabled="saving || !reviewRecord"
+            :disabled="saving || controlsBlocked || !reviewRecord"
           >
             {{ session.submitted && !saving ? '重试保存' : '保存记录' }}
           </NButton>

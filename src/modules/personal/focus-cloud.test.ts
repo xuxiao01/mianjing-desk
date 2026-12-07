@@ -1,16 +1,15 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h } from 'vue';
 import { queryClient } from '@/app/query-client';
 import { identity } from '@/modules/auth/session';
 import { ApiError } from '@/shared/api/http';
 import { personalApi } from './api';
+import { focusAccountApi, type AccountFocusSnapshot } from '@/modules/time-records/focusAccount';
 import { saveFocusRecord } from '@/modules/time-records/focusStorage';
 import { useFocusClock, useFocusTimer } from '@/modules/time-records/useFocusTimer';
-import { minuteMs, type FocusRecord } from '@/modules/time-records/focusModel';
+import type { FocusRecord } from '@/modules/time-records/focusModel';
 
-const cloudSessionKey = 'mianjing.focus-session.cloud.v1.2';
-const localSessionKey = 'mianjing.focus-session.v1';
 const admin = {
   role: 'admin',
   user: { id: 2, email: 'admin@example.test', username: '本地测试' },
@@ -32,18 +31,51 @@ function openClock() {
   return timer;
 }
 
-function advance(ms: number) {
-  vi.setSystemTime(Date.now() + ms);
-  window.dispatchEvent(new Event('pageshow'));
-}
+const start = Date.UTC(2026, 11, 6, 2);
+const idle: AccountFocusSnapshot = {
+  revision: 0,
+  serverNow: start,
+  statsTimeZone: 'Asia/Shanghai',
+  phase: 'idle',
+  mode: 'count-up',
+  minutes: 25,
+  selectedTaskId: null,
+  excludedSubtaskIds: [],
+  round: null,
+  pending: null,
+  editableDuration: false,
+};
+const pause: AccountFocusSnapshot = {
+  ...idle,
+  revision: 2,
+  phase: 'paused',
+  serverNow: start + 3000,
+  round: { id: 'round', openedAt: start, elapsedMs: 3000, runningSince: null },
+};
+const record: FocusRecord = {
+  id: 'round',
+  openedAt: start,
+  endedAt: start + 10_000,
+  elapsedMs: 3000,
+  mode: 'count-up',
+  status: 'completed',
+  reward: { grade: 'regular', count: 0.5 },
+};
+const review: AccountFocusSnapshot = {
+  ...idle,
+  revision: 3,
+  phase: 'review',
+  round: null,
+  pending: record,
+  editableDuration: true,
+};
 
 beforeEach(() => {
   queryClient.clear();
   localStorage.clear();
   sessionStorage.clear();
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date(2026, 11, 6, 10));
   identity.value = admin;
+  vi.spyOn(personalApi, 'records').mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -51,107 +83,65 @@ afterEach(() => {
   identity.value = null;
   queryClient.clear();
   vi.restoreAllMocks();
-  vi.useRealTimers();
 });
 
-describe('专注记录按身份保存', () => {
-  it('确认后才保存子任务，失败刷新后以同一 UUID、用时和父任务快照重试', async () => {
-    const read = vi.spyOn(personalApi, 'records').mockResolvedValue([]);
-    let rejectSave!: (reason: Error) => void;
-    const save = vi.spyOn(personalApi, 'saveRecord').mockImplementationOnce(
-      () =>
-        new Promise((_, reject) => {
-          rejectSave = reject;
-        }),
-    );
-    const timer = openClock();
-    await flushPromises();
+it('读取服务器暂停状态，旧标签页尚未保存的计时不导入云端', async () => {
+  const localKey = 'mianjing.focus-session.cloud.v1.2';
+  sessionStorage.setItem(localKey, JSON.stringify({ ...idle, round: { id: 'old-local' } }));
+  const read = vi
+    .spyOn(focusAccountApi, 'status')
+    .mockResolvedValueOnce(pause)
+    .mockResolvedValue(review);
+  const timer = openClock();
+  await flushPromises();
+  expect(timer.time.value).toBe('00:00:03');
+  expect(timer.session.value.round?.id).toBe('round');
+  expect(read).toHaveBeenCalledTimes(1);
+  await timer.refreshAccount();
+  expect(timer.session.value.pending?.id).toBe('round');
+  expect(timer.durationDraft.value?.open).toBe(false);
+  expect(JSON.parse(sessionStorage.getItem(localKey)!).round.id).toBe('old-local');
+});
 
-    const parentTask = { id: 'my-project', title: '项目' };
-    const task = { id: 'subtask', title: '验证' };
-    const openedAt = Date.now();
-    timer.toggle(task, undefined, parentTask);
-    advance(3000);
-    timer.toggle();
-    advance(5000);
-    expect(save).not.toHaveBeenCalled();
-    expect(timer.time.value).toBe('00:00:03');
-    timer.endRound();
-    timer.setReviewDuration({ minutes: '26', seconds: '0' });
-    expect(save).not.toHaveBeenCalled();
-
-    const id = timer.session.value.pending?.id;
-    const input = {
-      openedAt,
-      endedAt: Date.now(),
-      elapsedMs: 26 * minuteMs,
-      mode: 'count-up',
-      status: 'completed',
-      task,
-      parentTask,
-    } as const;
-    expect(id).toBeTruthy();
-    const submitted = timer.retrySave();
-    await timer.retrySave();
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenNthCalledWith(1, id, input);
-    rejectSave(new ApiError('网络失败', 0));
-    await submitted;
-    expect(timer.saveError.value).toContain('本轮用时已保留');
-    expect(JSON.parse(sessionStorage.getItem(cloudSessionKey)!).pending.id).toBe(id);
-    expect(sessionStorage.getItem(localSessionKey)).toBeNull();
-
-    wrapper?.unmount();
-    const restored = openClock();
-    restored.setReviewDuration({ minutes: '30' });
-    expect(restored.durationDraft.value?.minutes).toBe('26');
-    const saved: FocusRecord = { id: id!, ...input, reward: { grade: 'silver', count: 1 } };
-    read.mockResolvedValue([saved]);
-    save.mockResolvedValueOnce(saved);
-    await restored.retrySave();
-    await flushPromises();
-    expect(save).toHaveBeenNthCalledWith(2, id, input);
-    expect(restored.records.value).toEqual([saved]);
-    expect(restored.session.value.pending).toBeNull();
-    expect(localStorage.length).toBe(0);
+it('根据版本提交确认，网络失败保留正在编辑的时长并可重试', async () => {
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue(review);
+  const save = vi.spyOn(focusAccountApi, 'send').mockRejectedValueOnce(new ApiError('网络失败', 0));
+  const timer = openClock();
+  await flushPromises();
+  timer.setReviewDuration({ minutes: '2', seconds: '0' });
+  await timer.retrySave();
+  await flushPromises();
+  expect(timer.saveError.value).toContain('网络失败');
+  expect(timer.durationDraft.value?.minutes).toBe('2');
+  save.mockResolvedValueOnce({
+    session: { ...idle, revision: 4 },
+    record: { ...record, elapsedMs: 120_000 },
   });
+  await timer.retrySave();
+  expect(save).toHaveBeenCalledWith(
+    { action: 'save', roundId: 'round', elapsedMs: 120_000, shares: undefined },
+    3,
+  );
+  expect(timer.session.value.pending).toBeNull();
+  expect(timer.lastRecord.value?.elapsedMs).toBe(120_000);
+});
 
-  it('切到游客时忽略迟到的云端保存响应并保持本地记录', async () => {
-    const local: FocusRecord = {
-      id: 'guest-local',
-      openedAt: Date.now() - 1500,
-      endedAt: Date.now(),
-      elapsedMs: 1500,
-      mode: 'count-up',
-      status: 'completed',
-      reward: { grade: 'regular', count: 0.5 },
-    };
-    saveFocusRecord(local);
-    vi.spyOn(personalApi, 'records').mockResolvedValue([]);
-    let resolveSave!: (value: FocusRecord) => void;
-    vi.spyOn(personalApi, 'saveRecord').mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveSave = resolve;
-        }),
-    );
-    const timer = openClock();
-    await flushPromises();
-    expect(timer.records.value).toEqual([]);
-    timer.toggle();
-    advance(2000);
-    timer.endRound();
-    const pending = timer.session.value.pending!;
-    const submitted = timer.retrySave();
-    expect(timer.saving.value).toBe(true);
-    identity.value = guest;
-    expect(timer.records.value).toEqual([local]);
-    expect(timer.session.value.pending).toBeNull();
-    resolveSave(pending);
-    await submitted;
-    expect(timer.records.value).toEqual([local]);
-    expect(timer.lastRecord.value).toBeNull();
-    expect(JSON.parse(sessionStorage.getItem(cloudSessionKey)!).pending.id).toBe(pending.id);
-    expect(sessionStorage.getItem(localSessionKey)).toBeNull();
-  });
+it('切换游客后忽略迟到的云端响应，保留游客记录', async () => {
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue(review);
+  saveFocusRecord({ ...record, id: 'guest-local' });
+  let resolveSave!: (result: { session: AccountFocusSnapshot; record: FocusRecord }) => void;
+  vi.spyOn(focusAccountApi, 'send').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+  );
+  const timer = openClock();
+  await flushPromises();
+  const saved = timer.retrySave();
+  identity.value = guest;
+  resolveSave({ session: { ...idle, revision: 4 }, record });
+  await saved;
+  expect(timer.records.value.map(({ id }) => id)).toEqual(['guest-local']);
+  expect(timer.lastRecord.value).toBeNull();
 });

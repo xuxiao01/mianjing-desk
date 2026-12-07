@@ -106,4 +106,6 @@ runuser -u mianjing-deploy -- python3 /usr/local/libexec/mianjing-deploy-release
 
 ## 后端发布门禁
 
-`python3 scripts/check_backend.py` 检查公开就绪接口的 `status=ready`、`apiVersion=1`、有效提交 SHA、`personal-data-v1`、`focus-allocations-v1` 和 `focus-subtasks-v1`。随后验证游客认证、身份及题库和公司库读取。检查在下载产物后、上传及切换前执行，失败时保留当前版本。独立后端通过 `/api/mianjing/` 访问，管理员登录继续使用 `/api/auth/login`。
+`python3 scripts/check_backend.py` 检查公开就绪接口的 `status=ready`、`apiVersion=1`、有效提交 SHA、`personal-data-v1`、`focus-allocations-v1` 、`focus-subtasks-v1` 和 `focus-account-v1`。随后验证游客认证、身份及题库和公司库读取。检查在下载产物后、上传及切换前执行，失败时保留当前版本。独立后端通过 `/api/mianjing/` 访问，管理员登录继续使用 `/api/auth/login`。
+
+切换账号级计时前，先在旧网页保存或放弃未结算的本轮计时。先发布独立后端及迁移，确认健康接口报告 `focus-account-v1` 后再发布前端。Mac 新包由 `macos/build-app.sh` 构建，首次启动从菜单授权。历史记录保留。

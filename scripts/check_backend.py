@@ -21,7 +21,7 @@ def check_backend(origin='https://xuxiaoapi.online'):
         or health.get('apiVersion') != 1
         or not re.fullmatch('[a-f0-9]{40}', health.get('commit', ''))
         or not isinstance(capabilities, list)
-        or not all(flag in capabilities for flag in ('personal-data-v1', 'focus-allocations-v1', 'focus-subtasks-v1'))
+        or not all(flag in capabilities for flag in ('personal-data-v1', 'focus-allocations-v1', 'focus-subtasks-v1', 'focus-account-v1'))
     ):
         raise RuntimeError('Required mianjing API is not ready')
     token=request('/auth/guest',body={})['token']

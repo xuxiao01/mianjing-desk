@@ -95,7 +95,7 @@ export function syncSession(event: StorageEvent) {
 export function safeReturn(value: unknown): string {
   if (
     typeof value !== 'string' ||
-    !/^\/(?:(?:questions|reading)(?:\/[a-zA-Z0-9-]+)?|notebooks(?:\/[a-zA-Z0-9-]+(?:\/playground)?)?|time-records(?:\/(?:stats|tasks))?|settings|preferences)(?:\?[^#\\]*)?(?:#.*)?$/.test(
+    !/^\/(?:(?:questions|reading)(?:\/[a-zA-Z0-9-]+)?|notebooks(?:\/[a-zA-Z0-9-]+(?:\/playground)?)?|time-records(?:\/(?:stats|tasks))?|settings|preferences|focus\/mac-authorize)(?:\?[^#\\]*)?(?:#.*)?$/.test(
       value,
     ) ||
     /[\r\n]/.test(value)

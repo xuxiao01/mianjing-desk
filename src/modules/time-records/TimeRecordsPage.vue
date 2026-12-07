@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
 import { NButton, useDialog, useMessage, type DialogReactive } from 'naive-ui';
-import { ChartColumnIncreasing, ListTodo, Monitor } from 'lucide-vue-next';
+import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
-import { focusCompanionUI } from './focusCompanion';
 import { allocationRows } from './focusAllocation';
 import {
   focusModeLabels,
@@ -15,21 +14,28 @@ import {
   tomatoLabels,
   type FocusRecord,
 } from './focusModel';
-import { dateFocusRange, localDay, summarizeFocus } from './focusStats';
+import {
+  dateFocusRange,
+  focusCalendarDay,
+  recordsOnFocusCalendar,
+  summarizeFocus,
+} from './focusStats';
 import { useFocusTasks } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
-const { records, now, readFailed, loadingRecords, reloadRecords, removeRecord, wakeClock } =
-  useFocusTimer();
+const {
+  records,
+  now,
+  statsTimeZone,
+  readFailed,
+  loadingRecords,
+  reloadRecords,
+  removeRecord,
+  wakeClock,
+} = useFocusTimer();
 const { tasks, readFailed: taskReadFailed, loading: tasksLoading, reloadTasks } = useFocusTasks();
 const dialog = useDialog();
 const message = useMessage();
-const { available: macAvailable, status: macStatus, connect, disconnect } = focusCompanionUI;
-function toggleMacConnection() {
-  if (macStatus.value === 'off' || macStatus.value === 'error') connect();
-  else disconnect();
-}
-
 const recordsHeading = ref<HTMLElement>();
 let confirmation: DialogReactive | undefined;
 let deleting = false;
@@ -38,10 +44,10 @@ const limit = ref(pageLength);
 const visibleRecords = computed(() =>
   records.value.slice(0, limit.value).map((record) => ({ record, rows: allocationRows(record) })),
 );
-const todayDate = computed(() => localDay(now.value));
+const todayDate = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
 const today = computed(() => {
   const { elapsedMs, count, counts } = summarizeFocus(
-    records.value,
+    recordsOnFocusCalendar(records.value, statsTimeZone.value),
     dateFocusRange(todayDate.value),
   );
   const minutes = Math.floor(elapsedMs / minuteMs);
@@ -56,24 +62,32 @@ const today = computed(() => {
   };
 });
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-const timeFormat = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
+const dateFormat = computed(
+  () =>
+    new Intl.DateTimeFormat('zh-CN', {
+      timeZone: statsTimeZone.value,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }),
+);
+const timeFormat = computed(
+  () =>
+    new Intl.DateTimeFormat('zh-CN', {
+      timeZone: statsTimeZone.value,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }),
+);
 
 function timeRange(record: FocusRecord) {
-  const end = timeFormat.format(record.endedAt);
+  const end = timeFormat.value.format(record.endedAt);
   if (record.openedAt === null) return `结束于 ${end}`;
-  const start = timeFormat.format(record.openedAt);
-  const openingDate = dateFormat.format(record.openedAt);
-  return openingDate === dateFormat.format(record.endedAt)
+  const start = timeFormat.value.format(record.openedAt);
+  const openingDate = dateFormat.value.format(record.openedAt);
+  return openingDate === dateFormat.value.format(record.endedAt)
     ? `${start} – ${end}`
     : `${openingDate} ${start} – ${end}`;
 }
@@ -83,7 +97,7 @@ function confirmRemoval(record: FocusRecord, event: MouseEvent) {
   const trigger = event.currentTarget as HTMLElement;
   confirmation = dialog.warning({
     title: '删除学习记录？',
-    content: `${dateFormat.format(record.endedAt)} ${timeRange(record)} · 专注 ${formatStudyTime(record.elapsedMs)}`,
+    content: `${dateFormat.value.format(record.endedAt)} ${timeRange(record)} · 专注 ${formatStudyTime(record.elapsedMs)}`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -122,16 +136,6 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 <template>
   <PageHeading class="time-records-heading" title="时间记录">
     <div class="focus-heading-actions">
-      <NButton v-if="macAvailable" @click="toggleMacConnection">
-        <template #icon><Monitor :size="17" /></template>
-        {{
-          macStatus === 'connected'
-            ? '断开 Mac 计时'
-            : macStatus === 'connecting' || macStatus === 'pairing'
-              ? '取消连接'
-              : '连接 Mac 计时'
-        }}
-      </NButton>
       <RouterLink v-slot="{ href, navigate }" to="/time-records/tasks" custom>
         <NButton tag="a" :href="href" @click="navigate">
           <template #icon><ListTodo :size="17" /></template>
@@ -146,11 +150,6 @@ onUnmounted(() => window.clearInterval(dayRefresh));
       </RouterLink>
     </div>
   </PageHeading>
-  <p v-if="macStatus === 'pairing'" class="muted" role="status">请在 Mac 菜单栏允许连接。</p>
-  <p v-else-if="macStatus === 'connecting'" class="muted" role="status">正在连接 Mac 菜单栏…</p>
-  <p v-else-if="macStatus === 'error'" class="muted" role="status">
-    未能连接 Mac 计时。请打开最新版面经台快捷入口，允许浏览器访问本机网络后重试。
-  </p>
   <div class="focus-overview">
     <FocusTimerCard :tasks="tasks" :tasks-unavailable="tasksLoading || taskReadFailed">
       <p v-if="tasksLoading || taskReadFailed" class="muted" role="status">
