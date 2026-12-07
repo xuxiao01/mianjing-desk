@@ -158,7 +158,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   const id = option!.value as string;
   await selectFocusTask(id);
   await click('开始专注');
-  expect(page.get('[aria-label="本轮任务"]').text()).toBe('复习图论');
+  expect(page.get('.focus-task-summary-heading strong').text()).toBe('复习图论');
   await follow('/time-records/tasks');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]').element.disabled).toBe(true);
   await openTaskMenu('复习图论');
@@ -189,7 +189,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   expect(page.get('.task-note').text()).toBe('已暂停 · 本轮 00:00:03');
   await follow('/time-records');
   expect(page.get('[role="timer"]').text()).toBe('00:00:03');
-  expect(page.get('[aria-label="本轮任务"]').text()).toBe('复习图论');
+  expect(page.get('.focus-task-summary-heading strong').text()).toBe('复习图论');
   await click('继续');
   vi.setSystemTime(Date.now() + 5000);
   const setItem = Storage.prototype.setItem;

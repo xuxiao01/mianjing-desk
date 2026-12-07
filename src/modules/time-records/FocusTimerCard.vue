@@ -57,6 +57,15 @@ const {
   setReviewOpen,
 } = timer;
 const needsReview = computed(() => !!(allocationDraft.value || durationDraft.value));
+const roundSummary = computed(() => {
+  const parent = roundParent.value;
+  const tasks = roundTasks.value;
+  if (parent) {
+    return { title: parent.title, items: tasks.filter(({ id }) => id !== parent.id) };
+  }
+  if (tasks.length > 1) return { title: '', items: tasks };
+  return { title: tasks[0]?.title ?? '自由专注', items: [] };
+});
 const tasksById = computed(() => new Map(props.tasks.map((task) => [task.id, task])));
 const childrenByParent = computed(() => groupFocusChildren(props.tasks));
 const currentTask = computed(() => {
@@ -228,15 +237,24 @@ function restoreActionFocus() {
       <p v-if="!validDuration && !locked" class="focus-status" role="status">请输入正整数分钟。</p>
     </div>
 
-    <div class="focus-task-settings">
+    <div v-if="locked" class="focus-task-summary" role="group" aria-labelledby="round-task-label">
+      <div class="focus-task-summary-heading">
+        <span id="round-task-label">本轮任务</span>
+        <strong v-if="roundSummary.title">{{ roundSummary.title }}</strong>
+      </div>
+      <ul
+        v-if="roundSummary.items.length"
+        class="focus-task-summary-items"
+        role="list"
+        aria-label="本轮参与任务"
+      >
+        <li v-for="task in roundSummary.items" :key="task.id">{{ task.title }}</li>
+      </ul>
+    </div>
+    <div v-else class="focus-task-settings">
       <div class="focus-task-entry">
-        <span id="focus-task-label">{{ locked ? '本轮任务' : '任务' }}</span>
-        <ul v-if="locked" class="focus-task-tags" role="list" aria-label="本轮任务">
-          <li v-for="task in roundTasks" :key="task.id">{{ task.title }}</li>
-          <li v-if="!roundTasks.length">自由专注</li>
-        </ul>
+        <span id="focus-task-label">任务</span>
         <NSelect
-          v-else
           id="focus-task"
           class="focus-task-picker"
           :value="currentTask?.id ?? (missingTask ? null : '')"
@@ -248,8 +266,7 @@ function restoreActionFocus() {
           @update:value="selectTask($event)"
         />
       </div>
-      <p v-if="locked && roundParent" class="focus-parent-note">父任务 · {{ roundParent.title }}</p>
-      <fieldset v-if="!locked && availableChildren.length" class="focus-subtasks">
+      <fieldset v-if="availableChildren.length" class="focus-subtasks">
         <legend>本轮子任务 · 已选 {{ participants.length }} 项</legend>
         <div class="focus-subtask-options">
           <label v-for="child in availableChildren" :key="child.id">
@@ -263,7 +280,7 @@ function restoreActionFocus() {
           </label>
         </div>
       </fieldset>
-      <p v-if="!locked && startBlocked" class="focus-parent-note" role="status">
+      <p v-if="startBlocked" class="focus-task-warning" role="status">
         {{ missingTask ? '请选择可用的任务或自由专注。' : '请至少选择一项子任务。' }}
       </p>
     </div>
@@ -379,7 +396,7 @@ function restoreActionFocus() {
   border-radius: 8px;
   background: var(--surface-2);
 }
-.focus-parent-note {
+.focus-task-warning {
   margin: 0;
   color: var(--muted);
   font-size: 13px;
@@ -537,24 +554,47 @@ function restoreActionFocus() {
 .focus-task-entry > span {
   flex: none;
 }
-.focus-task-tags {
+.focus-task-summary {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.focus-task-summary-heading,
+.focus-task-summary-items {
   display: flex;
-  flex: 1;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.focus-task-summary-heading strong {
+  min-width: 0;
+  color: var(--heading);
+  font-size: 15px;
+  font-weight: 650;
+}
+.focus-task-summary-items {
   min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.focus-task-tags li {
+.focus-task-summary-items li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
   max-width: 100%;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--surface-3);
-  color: var(--text);
-  line-height: 20px;
-  overflow-wrap: anywhere;
+}
+.focus-task-summary-items li + li::before {
+  flex: none;
+  content: '·' / '';
 }
 .focus-task-picker {
   flex: 1;

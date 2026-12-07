@@ -91,10 +91,13 @@ async function setDuration(field: 'minutes' | 'seconds', value: string) {
   await nextTick();
 }
 
-function roundTaskTitles() {
-  const taskList = page!.get('ul[aria-label="本轮任务"]');
-  expect(taskList.find('button, select').exists()).toBe(false);
-  return taskList.findAll('li').map((item) => item.text());
+function roundSummary() {
+  const summary = page!.get('.focus-task-summary');
+  expect(summary.find('button, select').exists()).toBe(false);
+  return {
+    title: summary.get('.focus-task-summary-heading strong').text(),
+    items: summary.findAll('.focus-task-summary-items li').map((item) => item.text()),
+  };
 }
 
 function stored() {
@@ -180,7 +183,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
   ]);
   expect(page!.getComponent(NSelect).props('value')).toBe('');
   await click('开始专注');
-  expect(roundTaskTitles()).toEqual(['自由专注']);
+  expect(roundSummary()).toEqual({ title: '自由专注', items: [] });
   expect(page!.findComponent(NSelect).exists()).toBe(false);
   await advance(2000);
   await click('结束并记录');
@@ -192,7 +195,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
 
   await select('fundamentals');
   await click('开始专注');
-  expect(roundTaskTitles()).toEqual(['复习八股']);
+  expect(roundSummary()).toEqual({ title: '复习八股', items: [] });
   await advance(5000);
   await click('结束并记录');
   await setDuration('seconds', '4');
@@ -291,7 +294,7 @@ it('可取消本轮子任务，零项禁止开始，一项仍计入父任务', a
   expect(button('开始专注').disabled).toBe(true);
   await subtask('复习八股').setValue(true);
   await click('开始专注');
-  expect(roundTaskTitles()).toEqual(['复习八股']);
+  expect(roundSummary()).toEqual({ title: project.title, items: ['复习八股'] });
   await advance(5000);
   await click('结束并记录');
   expect(allocation()).toBeNull();
@@ -314,14 +317,14 @@ it('恢复先前选中的子任务时，显示父任务且只勾选该子任务'
   expect(stored().records[0]).toMatchObject({ task: testTasks[0], parentTask: project });
 });
 
-it('只读任务标签保留完整长名称', async () => {
+it('本轮任务摘要保留完整长名称', async () => {
   const task = {
     ...testTasks[0]!,
     title: '复习排序、图和动态规划并记录这次练习中遇到的边界条件'.repeat(3),
   };
   seedTask(task);
   await openAllocation();
-  expect(roundTaskTitles()[0]).toBe(task.title);
+  expect(roundSummary().items[0]).toBe(task.title);
 });
 
 it('父任务没有待办子任务时直接记录父任务时长', async () => {
@@ -340,7 +343,7 @@ it('父任务没有待办子任务时直接记录父任务时长', async () => {
   await select(project.id);
   expect(page!.find('.focus-subtasks').exists()).toBe(false);
   await click('开始专注');
-  expect(roundTaskTitles()).toEqual([project.title]);
+  expect(roundSummary()).toEqual({ title: project.title, items: [] });
   await advance(5000);
   await click('结束并记录');
   await click('保存记录');
@@ -377,10 +380,10 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   const selectedTitles = testTasks.map(({ title }) => title);
   await click('开始专注');
   expect(page!.findComponent(NSelect).exists()).toBe(false);
-  expect(roundTaskTitles()).toEqual(selectedTitles);
+  expect(roundSummary()).toEqual({ title: project.title, items: selectedTitles });
   await advance(7000);
   await click('暂停');
-  expect(roundTaskTitles()).toEqual(selectedTitles);
+  expect(roundSummary()).toEqual({ title: project.title, items: selectedTitles });
   await advance(200_000);
   await click('继续');
   await advance(3000);
@@ -407,7 +410,7 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   await open();
   expect(allocation()).toBeNull();
   await click('继续分配');
-  expect(roundTaskTitles()).toEqual(selectedTitles);
+  expect(roundSummary()).toEqual({ title: project.title, items: selectedTitles });
   expect(allocation()?.textContent).toContain('60%');
   expect(allocation()?.textContent).toContain('合计 100%');
   expect(slider('algorithms').disabled).toBe(true);
