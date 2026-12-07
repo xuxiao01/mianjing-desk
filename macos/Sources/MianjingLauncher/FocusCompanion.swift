@@ -96,10 +96,9 @@ struct FocusSnapshot: Decodable, Equatable {
         let seconds = Int(mode == .countdown
             ? ceil(max(0, minutes * 60_000 - elapsed) / 1000)
             : floor(elapsed / 1000))
-        let clock = seconds >= 3600
+        return seconds >= 3600
             ? String(format: "%lld:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
             : String(format: "%02d:%02d", seconds / 60, seconds % 60)
-        return (phase == .running ? "▶ " : "Ⅱ ") + clock
     }
 }
 
@@ -271,8 +270,10 @@ final class FocusCompanion {
         }
     }
 
-    func menuTime() -> String? {
-        snapshot?.menuTime(after: max(0, ProcessInfo.processInfo.systemUptime - syncedAt))
+    func menuDisplay() -> FocusMenuDisplay {
+        FocusMenuDisplay(snapshot: snapshot,
+                         secondsSinceSync: max(0, ProcessInfo.processInfo.systemUptime - syncedAt),
+                         offline: offline)
     }
 
     func sendAction() {

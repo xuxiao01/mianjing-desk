@@ -22,7 +22,13 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
     private let focus = FocusCompanion()
     private var clock: Timer?
     private lazy var monogram = statusImage()
+    private lazy var focusBadges: [FocusMenuDisplay.Badge: NSImage] = [
+        .running: FocusMenuDisplay.Badge.running.makeImage(),
+        .paused: FocusMenuDisplay.Badge.paused.makeImage(),
+        .offline: FocusMenuDisplay.Badge.offline.makeImage(),
+    ]
     private var statusItem: NSStatusItem?
+    private var displayedFocus: FocusMenuDisplay?
     private var keyMonitor: Any?
     private var pendingVisibility: MenuBarVisibility?
 
@@ -32,9 +38,6 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         case .local: item.autosaveName = "MianjingLauncherLocal"
         case .production: item.autosaveName = "MianjingLauncher"
         }
-        item.button?.image = monogram
-        item.button?.toolTip = "面经台快捷入口"
-        item.button?.setAccessibilityLabel("面经台快捷入口")
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
@@ -89,22 +92,24 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
 
     private func refreshStatusItem() {
         guard let item = statusItem, let button = item.button else { return }
-        let title = focus.menuTime() ?? ""
-        if title != button.title {
-            item.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
-            button.image = title.isEmpty ? monogram : nil
-            button.attributedTitle = NSAttributedString(string: title, attributes: [
+        let display = focus.menuDisplay()
+        guard display != displayedFocus else { return }
+        let showsTime = display.time != nil
+        if displayedFocus == nil || showsTime != (displayedFocus?.time != nil) {
+            item.length = showsTime ? NSStatusItem.variableLength : NSStatusItem.squareLength
+            button.imagePosition = showsTime ? .imageLeft : .imageOnly
+        }
+        if displayedFocus == nil || display.badge != displayedFocus?.badge {
+            button.image = display.badge.flatMap { focusBadges[$0] } ?? monogram
+        }
+        if display.time != displayedFocus?.time {
+            button.attributedTitle = NSAttributedString(string: display.time ?? "", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
             ])
         }
-        let status = focus.offline ? "账号计时离线" :
-            (focus.snapshot?.phase == .paused ? "专注已暂停" : "专注计时中")
-        let label = title.isEmpty ? (focus.offline ? status : "面经台快捷入口") :
-            status + " " + String(title.dropFirst(2))
-        if button.toolTip != label {
-            button.toolTip = label
-            button.setAccessibilityLabel(label)
-        }
+        button.toolTip = display.accessibilityLabel
+        button.setAccessibilityLabel(display.accessibilityLabel)
+        displayedFocus = display
     }
 
     private func setMenuBarVisibility(_ visibility: MenuBarVisibility) {
