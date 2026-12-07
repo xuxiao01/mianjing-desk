@@ -99,7 +99,9 @@ function chooseTaskAction(label: string) {
 async function renameThroughDialog(title: string) {
   await vi.waitFor(() => expect(document.querySelector('#focus-task-new-title')).not.toBeNull());
   const editor = document.querySelector<HTMLInputElement>('#focus-task-new-title')!;
-  expect(editor).toBeTruthy();
+  const dialog = editor.closest<HTMLElement>('[role="dialog"]');
+  expect(dialog?.style.width).toBe('440px');
+  expect(dialog?.style.maxWidth).toBe('calc(100vw - 32px)');
   editor.value = title;
   editor.dispatchEvent(new Event('input', { bubbles: true }));
   await nextTick();
@@ -284,7 +286,7 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   expect(readFocusRecords()[0]?.parentTask?.title).toBe('算法复习');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
   await page.get('[aria-label="完成 复习网络"]').trigger('click');
-  expect(page.get('[aria-label="待办任务"]').text()).toContain('子任务 1/1');
+  expect(page.get('[aria-label="待办任务"]').find('.task-note').exists()).toBe(false);
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(false);
   await page.get('[aria-label="完成 算法复习"]').trigger('click');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('算法复习');
@@ -293,7 +295,7 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   );
   await page.get('[aria-label="恢复待办 算法复习"]').trigger('click');
   await page.get('[aria-label="恢复待办 复习网络"]').trigger('click');
-  expect(page.get('[aria-label="待办任务"]').text()).toContain('子任务 0/1');
+  expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
   await follow('/time-records');
   await follow('/time-records/stats');
   expect(page.get('.weekly-metrics').text()).toContain('12 秒');

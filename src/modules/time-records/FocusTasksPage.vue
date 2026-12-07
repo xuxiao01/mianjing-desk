@@ -152,12 +152,6 @@ function rowState(task: FocusTask) {
     hasChildren: children.length > 0,
     canAddChild: !task.parentId && task.completedAt === null,
     expanded: expanded.value.has(task.id),
-    progress: children.length
-      ? '子任务 ' +
-        children.filter(({ completedAt }) => completedAt !== null).length +
-        '/' +
-        children.length
-      : undefined,
   };
 }
 
@@ -383,7 +377,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
     v-model:show="renameOpen"
     preset="card"
     :title="renameDraft?.addingChild ? '添加子任务' : '改名任务'"
-    class="task-rename-dialog"
+    style="width: 440px; max-width: calc(100vw - 32px)"
     role="dialog"
     aria-modal="true"
     :aria-label="renameDraft?.addingChild ? '添加子任务' : '改名任务'"
@@ -511,9 +505,6 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
   padding-inline-end: 52px;
   color: var(--muted);
   font-size: 12px;
-}
-.task-rename-dialog {
-  width: min(440px, calc(100vw - 32px));
 }
 .task-rename-form {
   display: grid;

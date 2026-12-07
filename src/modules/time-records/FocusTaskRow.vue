@@ -9,7 +9,6 @@ const props = defineProps<{
   duration: string;
   roundNote?: string;
   saving?: boolean;
-  progress?: string;
   expanded?: boolean;
   canAddChild?: boolean;
   hasChildren?: boolean;
@@ -60,6 +59,7 @@ function selectAction(action: string | number) {
         :aria-label="`${task.completedAt === null ? '完成' : '恢复待办'} ${task.title}`"
         :disabled="taskLocked || !!toggleBlock"
         :title="toggleBlock"
+        :aria-description="toggleBlock"
         @click="emit('toggle')"
       >
         <span class="task-circle" aria-hidden="true">
@@ -80,9 +80,6 @@ function selectAction(action: string | number) {
           </button>
           <span class="task-title">{{ task.title }}</span>
         </div>
-        <span v-if="progress || toggleBlock" class="task-note">
-          {{ [progress, toggleBlock].filter(Boolean).join(' · ') }}
-        </span>
         <span v-if="roundNote" class="task-note">{{ roundNote }}</span>
       </div>
       <span class="task-duration">{{ duration }}</span>
