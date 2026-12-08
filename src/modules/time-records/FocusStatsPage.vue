@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { NButton, NDatePicker } from 'naive-ui';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-vue-next';
+import { NButton } from 'naive-ui';
+import { ArrowLeft } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
+import FocusPeriodPicker from './FocusPeriodPicker.vue';
 import FocusStatsTrend from './FocusStatsTrend.vue';
 import FocusTaskStats from './FocusTaskStats.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
@@ -16,7 +17,6 @@ import {
   recordsOnFocusCalendar,
   focusTrend,
   formatFocusDuration,
-  localDay,
   shiftLocalDay,
   summarizeFocus,
   type FocusCalendarPeriod,
@@ -31,14 +31,10 @@ const { records, now, statsTimeZone, readFailed, loadingRecords, reloadRecords, 
 const { tasks } = useFocusTasks();
 const statsConfig = {
   periods: [
-    { value: 'week', label: '周' },
-    { value: 'month', label: '月' },
-    { value: 'year', label: '年' },
-    { value: 'date', label: '日期' },
-  ],
-  dateModes: [
-    { value: 'day', label: '单日' },
-    { value: 'range', label: '日期范围' },
+    { value: 'today', label: '今日' },
+    { value: 'week', label: '本周' },
+    { value: 'month', label: '本月' },
+    { value: 'year', label: '本年' },
   ],
 } as const;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -47,25 +43,16 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   day: '2-digit',
 });
 
-const period = ref<FocusCalendarPeriod | 'date'>('week');
-const offset = ref(0);
-const dateMode = ref<'day' | 'range'>('day');
-const pickedDay = ref<number | null>(null);
-const pickedRange = ref<[number, number] | null>(null);
+const period = ref<FocusCalendarPeriod | 'today' | 'date'>('week');
+const pickedDates = ref<[number, number] | null>(null);
 const today = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
 const calendarRecords = computed(() => recordsOnFocusCalendar(records.value, statsTimeZone.value));
-const selectedDay = computed(() => pickedDay.value ?? today.value);
-const selectedDates = computed<[number, number]>(
-  () => pickedRange.value ?? [selectedDay.value, selectedDay.value],
-);
 const weeklyRange = computed(() => calendarFocusRange(today.value, 'week'));
-const range = computed(() =>
-  period.value === 'date'
-    ? dateMode.value === 'day'
-      ? dateFocusRange(selectedDay.value)
-      : dateFocusRange(...selectedDates.value)
-    : calendarFocusRange(today.value, period.value, offset.value),
-);
+const range = computed(() => {
+  if (period.value === 'date' && pickedDates.value) return dateFocusRange(...pickedDates.value);
+  if (period.value === 'today' || period.value === 'date') return dateFocusRange(today.value);
+  return calendarFocusRange(today.value, period.value);
+});
 const granularity = computed(() => {
   if (period.value === 'year') return 'month';
   return period.value === 'date' ? dateFocusGranularity(range.value) : 'day';
@@ -93,25 +80,9 @@ function labelRange({ start, end }: FocusRange) {
     : `${dateFormat.format(start)} – ${dateFormat.format(last)}`;
 }
 
-function choosePeriod(next: typeof period.value) {
-  if (period.value === next) return;
-  offset.value = 0;
-  period.value = next;
-}
-
-function isFuture(value: number) {
-  return localDay(value) > today.value;
-}
-
-function setDay(value: number | null) {
-  if (value !== null && !isFuture(value)) pickedDay.value = localDay(value);
-}
-
-function setRangeDate(value: number | null, edge: 'start' | 'end') {
-  if (value === null || isFuture(value)) return;
-  const day = localDay(value);
-  const [start, end] = selectedDates.value;
-  pickedRange.value = edge === 'start' ? [day, Math.max(day, end)] : [Math.min(start, day), day];
+function applyDates(dates: [number, number]) {
+  pickedDates.value = dates;
+  period.value = 'date';
 }
 </script>
 
@@ -168,79 +139,25 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
     <section class="stats-card trend-card" aria-labelledby="trend-heading">
       <header class="stats-header">
         <h2 id="trend-heading">专注趋势</h2>
-        <div class="stats-segments" role="group" aria-label="统计周期">
+      </header>
+
+      <div class="period-controls">
+        <div class="stats-segments" role="group" aria-label="快捷周期">
           <button
             v-for="option in statsConfig.periods"
             :key="option.value"
             type="button"
             :aria-pressed="period === option.value"
-            @click="choosePeriod(option.value)"
+            @click="period = option.value"
           >
             {{ option.label }}
           </button>
         </div>
-      </header>
-
-      <div class="period-controls">
-        <template v-if="period === 'date'">
-          <div class="stats-segments" role="group" aria-label="日期选择方式">
-            <button
-              v-for="option in statsConfig.dateModes"
-              :key="option.value"
-              type="button"
-              :aria-pressed="dateMode === option.value"
-              @click="dateMode = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-          <div class="date-fields">
-            <label v-if="dateMode === 'day'" class="date-field">
-              <span>日期</span>
-              <NDatePicker
-                type="date"
-                :value="selectedDay"
-                :is-date-disabled="isFuture"
-                @update:value="setDay"
-              />
-            </label>
-            <template v-else>
-              <label class="date-field">
-                <span>开始日期</span>
-                <NDatePicker
-                  type="date"
-                  :value="selectedDates[0]"
-                  :is-date-disabled="isFuture"
-                  @update:value="setRangeDate($event, 'start')"
-                />
-              </label>
-              <label class="date-field">
-                <span>结束日期</span>
-                <NDatePicker
-                  type="date"
-                  :value="selectedDates[1]"
-                  :is-date-disabled="isFuture"
-                  @update:value="setRangeDate($event, 'end')"
-                />
-              </label>
-            </template>
-          </div>
-        </template>
-        <div v-else class="period-navigation">
-          <NButton size="small" quaternary aria-label="上一期" @click="offset--">
-            <template #icon><ChevronLeft :size="18" /></template>
-          </NButton>
-          <span aria-live="polite">{{ labelRange(range) }}</span>
-          <NButton
-            size="small"
-            quaternary
-            aria-label="下一期"
-            :disabled="offset === 0"
-            @click="offset++"
-          >
-            <template #icon><ChevronRight :size="18" /></template>
-          </NButton>
-        </div>
+        <FocusPeriodPicker
+          :value="period === 'date' ? pickedDates : null"
+          :latest="today"
+          @apply="applyDates"
+        />
       </div>
 
       <div class="period-metrics" aria-label="所选时段汇总">
@@ -303,8 +220,7 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
   font-size: 18px;
   font-weight: 650;
 }
-.stats-header > span,
-.period-navigation > span {
+.stats-header > span {
   color: var(--muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -419,33 +335,10 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
 .period-controls {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  gap: 10px 14px;
+  align-items: center;
+  gap: 8px 12px;
   min-height: 36px;
   margin-top: 12px;
-}
-.period-navigation {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.period-navigation .n-button {
-  width: 36px;
-  height: 36px;
-}
-.date-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
-}
-.date-field {
-  display: grid;
-  gap: 4px;
-  width: 144px;
-  max-width: 100%;
-  color: var(--muted);
-  font-size: 12px;
 }
 .period-metrics {
   display: flex;
@@ -514,9 +407,9 @@ function setRangeDate(value: number | null, edge: 'start' | 'end') {
   .period-metrics {
     padding-inline: 0;
   }
-  .stats-segments button,
-  .period-navigation .n-button {
-    min-height: 36px;
+  .stats-segments button {
+    min-height: 38px;
+    padding-inline: 9px;
   }
 }
 </style>

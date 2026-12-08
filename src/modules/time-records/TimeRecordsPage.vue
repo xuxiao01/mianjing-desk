@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
-import { NButton, useDialog, useMessage, type DialogReactive } from 'naive-ui';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
+import { NButton, NPagination, useDialog, useMessage, type DialogReactive } from 'naive-ui';
 import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
@@ -37,9 +37,17 @@ const message = useMessage();
 const recordsHeading = ref<HTMLElement>();
 let confirmation: DialogReactive | undefined;
 let deleting = false;
-const pageLength = 20;
-const limit = ref(pageLength);
-const visibleRecords = computed(() => records.value.slice(0, limit.value));
+const pageSize = 10;
+const page = ref(1);
+const pageCount = computed(() => Math.max(1, Math.ceil(records.value.length / pageSize)));
+const sortedRecords = computed(() => [...records.value].sort((a, b) => b.endedAt - a.endedAt));
+const visibleRecords = computed(() => {
+  const start = (page.value - 1) * pageSize;
+  return sortedRecords.value.slice(start, start + pageSize);
+});
+watch(pageCount, (count) => {
+  page.value = Math.min(page.value, count);
+});
 const todayDate = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
 const today = computed(() => {
   const { elapsedMs, count, counts } = summarizeFocus(
@@ -184,7 +192,7 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   </div>
 
   <section class="records-card" aria-labelledby="focus-record-heading">
-    <h2 id="focus-record-heading" ref="recordsHeading" tabindex="-1">最近记录</h2>
+    <h2 id="focus-record-heading" ref="recordsHeading" tabindex="-1">专注记录</h2>
     <div v-if="readFailed" class="history-message">
       <p class="muted" role="status">暂时无法读取学习记录。</p>
       <NButton size="small" @click="reloadRecords">重试读取</NButton>
@@ -239,8 +247,16 @@ onUnmounted(() => window.clearInterval(dayRefresh));
           </tr>
         </tbody>
       </table>
-      <div v-if="limit < records.length" class="more-records">
-        <NButton @click="limit += pageLength">加载更多</NButton>
+      <div class="records-pagination">
+        <span>共 {{ records.length }} 条</span>
+        <nav v-if="pageCount > 1" aria-label="专注记录分页">
+          <NPagination
+            v-model:page="page"
+            :page-size="pageSize"
+            :item-count="records.length"
+            :page-slot="5"
+          />
+        </nav>
       </div>
     </template>
   </section>
@@ -404,11 +420,20 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.history-message,
-.more-records {
+.history-message {
   margin: 0;
   padding: 20px 0 4px;
   text-align: center;
+}
+.records-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 16px;
+  color: var(--muted);
+  font-size: 13px;
 }
 .history-message p {
   margin-top: 0;
