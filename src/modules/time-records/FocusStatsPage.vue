@@ -136,66 +136,74 @@ function applyDates(dates: [number, number]) {
       </div>
     </section>
 
-    <section class="stats-card trend-card" aria-labelledby="trend-heading">
-      <header class="stats-header">
-        <h2 id="trend-heading">专注趋势</h2>
-      </header>
-
-      <div class="period-controls">
-        <div class="stats-segments" role="group" aria-label="快捷周期">
-          <button
-            v-for="option in statsConfig.periods"
-            :key="option.value"
-            type="button"
-            :aria-pressed="period === option.value"
-            @click="period = option.value"
-          >
-            {{ option.label }}
-          </button>
+    <div class="stats-results">
+      <div class="stats-card period-controls" role="group" aria-label="统计时段">
+        <div class="period-filter">
+          <div class="stats-segments" role="group" aria-label="快捷周期">
+            <button
+              v-for="option in statsConfig.periods"
+              :key="option.value"
+              type="button"
+              :aria-pressed="period === option.value"
+              @click="period = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <FocusPeriodPicker
+            :value="period === 'date' ? pickedDates : null"
+            :latest="today"
+            @apply="applyDates"
+          />
         </div>
-        <FocusPeriodPicker
-          :value="period === 'date' ? pickedDates : null"
-          :latest="today"
-          @apply="applyDates"
-        />
+        <span v-if="period !== 'date'" class="period-date-range" aria-live="polite">
+          {{ labelRange(range) }}
+        </span>
       </div>
 
-      <div class="period-metrics" aria-label="所选时段汇总">
-        <dl class="period-totals">
-          <div>
-            <dt>专注时长</dt>
-            <dd>{{ formatFocusDuration(selected.elapsedMs) }}</dd>
+      <div class="stats-panels">
+        <section class="stats-card trend-card" aria-labelledby="trend-heading">
+          <header class="stats-header">
+            <h2 id="trend-heading">专注趋势</h2>
+          </header>
+
+          <div class="period-metrics" aria-label="所选时段汇总">
+            <dl class="period-totals">
+              <div>
+                <dt>专注时长</dt>
+                <dd>{{ formatFocusDuration(selected.elapsedMs) }}</dd>
+              </div>
+              <div>
+                <dt>番茄收获</dt>
+                <dd>{{ selected.count }} 枚</dd>
+              </div>
+            </dl>
+            <ul class="period-tomatoes">
+              <li v-for="grade in tomatoGrades" :key="grade">
+                <TomatoGlyph :grade="grade" :half="selected.counts[grade] === 0.5" />
+                <span>{{ tomatoLabels[grade] }}</span>
+                <strong>{{ selected.counts[grade] }}</strong>
+              </li>
+            </ul>
           </div>
-          <div>
-            <dt>番茄收获</dt>
-            <dd>{{ selected.count }} 枚</dd>
-          </div>
-        </dl>
-        <ul class="period-tomatoes">
-          <li v-for="grade in tomatoGrades" :key="grade">
-            <TomatoGlyph :grade="grade" :half="selected.counts[grade] === 0.5" />
-            <span>{{ tomatoLabels[grade] }}</span>
-            <strong>{{ selected.counts[grade] }}</strong>
-          </li>
-        </ul>
+
+          <FocusStatsTrend
+            v-if="selected.elapsedMs"
+            :buckets="buckets"
+            :granularity="granularity"
+            :show-weekdays="period === 'week'"
+          />
+          <p v-else class="stats-state" role="status">这段时间暂无学习记录</p>
+        </section>
+
+        <section class="stats-card task-stats-card" aria-labelledby="task-stats-heading">
+          <header class="stats-header">
+            <h2 id="task-stats-heading">任务专注统计</h2>
+          </header>
+          <FocusTaskStats :groups="taskGroups" />
+        </section>
       </div>
-
-      <FocusStatsTrend
-        v-if="selected.elapsedMs"
-        :buckets="buckets"
-        :granularity="granularity"
-        :show-weekdays="period === 'week'"
-      />
-      <p v-else class="stats-state" role="status">这段时间暂无学习记录</p>
-    </section>
-
-    <section class="stats-card task-stats-card" aria-labelledby="task-stats-heading">
-      <header class="stats-header">
-        <h2 id="task-stats-heading">任务专注统计</h2>
-        <span>{{ labelRange(range) }}</span>
-      </header>
-      <FocusTaskStats :groups="taskGroups" />
-    </section>
+    </div>
   </template>
 </template>
 
@@ -220,7 +228,8 @@ function applyDates(dates: [number, number]) {
   font-size: 18px;
   font-weight: 650;
 }
-.stats-header > span {
+.stats-header > span,
+.period-date-range {
   color: var(--muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -302,9 +311,21 @@ function applyDates(dates: [number, number]) {
 .weekly-tomatoes dd {
   text-align: end;
 }
-.trend-card,
-.task-stats-card {
+.stats-results {
+  container: focus-stats / inline-size;
   margin-top: 16px;
+}
+.stats-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 16px;
+}
+@container focus-stats (min-width: 960px) {
+  .stats-panels {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
 }
 .stats-segments {
   display: inline-flex;
@@ -337,8 +358,15 @@ function applyDates(dates: [number, number]) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  min-height: 36px;
-  margin-top: 12px;
+  justify-content: space-between;
+  padding-block: 12px;
+}
+.period-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
 }
 .period-metrics {
   display: flex;

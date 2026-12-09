@@ -117,11 +117,15 @@ it('快捷周期同步更新趋势和任务，顶部本周概览独立', async (
   const weekly = page.get('[aria-labelledby="weekly-heading"]');
   const taskStats = page.get('[aria-labelledby="task-stats-heading"]');
   const weeklyText = weekly.text();
-  const activeShortcut = () => page.get('[aria-label="快捷周期"] [aria-pressed="true"]').text();
+  const toolbar = page.get('[aria-label="统计时段"]');
+  const activeShortcut = () => toolbar.get('[aria-label="快捷周期"] [aria-pressed="true"]').text();
+  const periodDate = () => toolbar.get('.period-date-range').text();
+  expect(toolbar.element.nextElementSibling).toBe(page.get('.stats-panels').element);
   expect(activeShortcut()).toBe('本周');
   expect(weeklyText).toContain('1 小时');
   expect(page.get('.period-totals').text()).toContain('2 枚');
-  expect(taskStats.get('.stats-header span').text()).toBe('2026/11/30 – 2026/12/06');
+  expect(periodDate()).toBe('2026/11/30 – 2026/12/06');
+  expect(taskStats.find('.stats-header span').exists()).toBe(false);
 
   const ring = taskStats.get('.task-stats-ring');
   const group = taskStats.get<HTMLButtonElement>('button[data-task-key="task:project"]');
@@ -138,11 +142,13 @@ it('快捷周期同步更新趋势和任务，顶部本周概览独立', async (
 
   await click('今日');
   expect(activeShortcut()).toBe('今日');
+  expect(periodDate()).toBe('2026/12/05');
   expect(page.get('.period-totals').text()).toContain('25 分钟');
   expect(page.findAll('.trend-details tbody tr')).toHaveLength(1);
   expect(taskStats.text()).not.toContain('复习算法');
   await click('本月');
   expect(activeShortcut()).toBe('本月');
+  expect(periodDate()).toBe('2026/12/01 – 2026/12/31');
   expect(page.findAll('.trend-details tbody tr')).toHaveLength(31);
   await click('本年');
   expect(activeShortcut()).toBe('本年');
@@ -185,7 +191,7 @@ it('同一个日历可应用单日或倒序跨月范围，重新打开回显选�
   expect(trigger.text()).toBe('11月30日 – 12月2日');
   expect(page.get('.period-totals').text()).toContain('1 小时');
   expect(page.findAll('.trend-details tbody tr')).toHaveLength(3);
-  expect(taskStats.get('.stats-header span').text()).toBe('2026/11/30 – 2026/12/02');
+  expect(page.find('.period-date-range').exists()).toBe(false);
   expect(taskStats.text()).toContain('复习算法');
   expect(taskStats.text()).not.toContain('读书');
   await click('本周');
