@@ -41,10 +41,6 @@ const pageSize = 10;
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(records.value.length / pageSize)));
 const sortedRecords = computed(() => [...records.value].sort((a, b) => b.endedAt - a.endedAt));
-const visibleRecords = computed(() => {
-  const start = (page.value - 1) * pageSize;
-  return sortedRecords.value.slice(start, start + pageSize);
-});
 watch(pageCount, (count) => {
   page.value = Math.min(page.value, count);
 });
@@ -86,22 +82,33 @@ const timeFormat = computed(
     }),
 );
 
-function timeRange(record: FocusRecord) {
-  const end = timeFormat.value.format(record.endedAt);
-  if (record.openedAt === null) return `结束于 ${end}`;
-  const start = timeFormat.value.format(record.openedAt);
-  const openingDate = dateFormat.value.format(record.openedAt);
-  return openingDate === dateFormat.value.format(record.endedAt)
-    ? `${start} – ${end}`
-    : `${openingDate} ${start} – ${end}`;
+function recordTime({ openedAt, elapsedMs }: FocusRecord) {
+  if (openedAt === null) {
+    const detail = '未记录开始时间';
+    return { date: '—', detail, timeLabel: detail };
+  }
+  const end = openedAt + elapsedMs;
+  const date = dateFormat.value.format(openedAt);
+  const endDate = dateFormat.value.format(end);
+  const endTime = timeFormat.value.format(end);
+  const endLabel = endDate === date ? endTime : `${endDate} ${endTime}`;
+  const detail = `${timeFormat.value.format(openedAt)} – ${endLabel}`;
+  return { date, detail, timeLabel: `${date} ${detail}` };
 }
 
-function confirmRemoval(record: FocusRecord, event: MouseEvent) {
+const visibleRows = computed(() => {
+  const start = (page.value - 1) * pageSize;
+  return sortedRecords.value
+    .slice(start, start + pageSize)
+    .map((record) => ({ record, ...recordTime(record) }));
+});
+
+function confirmRemoval(record: FocusRecord, timeLabel: string, event: MouseEvent) {
   if (confirmation) return;
   const trigger = event.currentTarget as HTMLElement;
   confirmation = dialog.warning({
     title: '删除学习记录？',
-    content: `${dateFormat.value.format(record.endedAt)} ${timeRange(record)} · 专注 ${formatStudyTime(record.elapsedMs)}`,
+    content: `${timeLabel} · 专注 ${formatStudyTime(record.elapsedMs)}`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -216,10 +223,10 @@ onUnmounted(() => window.clearInterval(dayRefresh));
           </tr>
         </thead>
         <tbody>
-          <tr v-for="record in visibleRecords" :key="record.id">
+          <tr v-for="{ record, date, detail, timeLabel } in visibleRows" :key="record.id">
             <td>
-              <span class="history-date">{{ dateFormat.format(record.endedAt) }}</span>
-              <span class="record-detail">{{ timeRange(record) }}</span>
+              <span class="history-date">{{ date }}</span>
+              <span class="record-detail">{{ detail }}</span>
             </td>
             <td class="history-duration">{{ formatStudyTime(record.elapsedMs) }}</td>
             <td>
@@ -238,8 +245,8 @@ onUnmounted(() => window.clearInterval(dayRefresh));
                 quaternary
                 size="small"
                 type="error"
-                :aria-label="`删除 ${dateFormat.format(record.endedAt)} ${timeRange(record)} 的学习记录`"
-                @click="confirmRemoval(record, $event)"
+                :aria-label="`删除 ${timeLabel} 的学习记录`"
+                @click="confirmRemoval(record, timeLabel, $event)"
               >
                 删除
               </NButton>

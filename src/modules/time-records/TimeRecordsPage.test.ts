@@ -1,4 +1,5 @@
 import { identity } from '@/modules/auth/session';
+import { personalApi } from '@/modules/personal/api';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { NDialogProvider, NMessageProvider } from 'naive-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -137,4 +138,89 @@ it('按结束时间分页，删除末页唯一一条后回到上一页', async (
   expect(singlePage.get('.records-pagination').text()).toBe('共 10 条');
   expect(singlePage.find('.n-pagination').exists()).toBe(false);
   expect(singlePage.findAll('tbody tr')).toHaveLength(10);
+});
+
+it('时间列用开始日期和开始时间加专注时长，并兼容没有开始时间的记录', async () => {
+  const records = [
+    {
+      id: 'edited',
+      openedAt: new Date(2026, 11, 9, 12, 5, 40).getTime(),
+      endedAt: new Date(2026, 11, 9, 12, 5, 50).getTime(),
+      elapsedMs: 25 * minuteMs + 4000,
+    },
+    {
+      id: 'resumed',
+      openedAt: new Date(2026, 11, 8, 15, 49, 14).getTime(),
+      endedAt: new Date(2026, 11, 9, 10, 1, 50).getTime(),
+      elapsedMs: 164 * minuteMs + 44_000,
+    },
+    {
+      id: 'cross-midnight',
+      openedAt: new Date(2026, 11, 8, 23, 50).getTime(),
+      endedAt: new Date(2026, 11, 9, 0, 45).getTime(),
+      elapsedMs: 25 * minuteMs,
+    },
+    {
+      id: 'legacy',
+      openedAt: null,
+      endedAt: new Date(2026, 11, 8, 17).getTime(),
+      elapsedMs: 25 * minuteMs,
+    },
+  ];
+  for (const record of records) {
+    saveFocusRecord({
+      ...record,
+      mode: 'count-up',
+      status: 'completed',
+      reward: { grade: 'regular', count: 1 },
+    });
+  }
+
+  const wrapper = (page = mountPage());
+  await nextTick();
+  const rows = wrapper.findAll('tbody tr');
+  expect(rows.map((row) => row.get('.history-date').text())).toEqual([
+    '2026/12/09',
+    '2026/12/08',
+    '2026/12/08',
+    '—',
+  ]);
+  expect(rows.map((row) => row.get('.record-detail').text())).toEqual([
+    '12:05:40 – 12:30:44',
+    '15:49:14 – 18:33:58',
+    '23:50:00 – 2026/12/09 00:15:00',
+    '未记录开始时间',
+  ]);
+  const action = rows[1]!.get('.history-delete');
+  expect(action.attributes('aria-label')).toBe('删除 2026/12/08 15:49:14 – 18:33:58 的学习记录');
+  await action.trigger('click');
+  expect(document.querySelector('.n-dialog')?.textContent).toContain(
+    '2026/12/08 15:49:14 – 18:33:58 · 专注 164 分钟 44 秒',
+  );
+});
+
+it('账号记录按上海时区显示开始日期和计算出的跨日时间', async () => {
+  identity.value = {
+    role: 'admin',
+    user: { id: 1, email: 'focus@example.test', username: 'focus' },
+    isAdmin: true,
+    canEdit: true,
+  };
+  vi.spyOn(personalApi, 'tasks').mockResolvedValue([]);
+  vi.spyOn(personalApi, 'records').mockResolvedValue([
+    {
+      id: 'shanghai-midnight',
+      openedAt: Date.UTC(2026, 11, 8, 15, 50),
+      endedAt: Date.UTC(2026, 11, 9, 15, 50),
+      elapsedMs: 25 * minuteMs,
+      mode: 'count-up',
+      status: 'completed',
+      reward: { grade: 'regular', count: 1 },
+    },
+  ]);
+  const wrapper = (page = mountPage());
+  await vi.waitFor(() => {
+    expect(wrapper.get('.history-date').text()).toBe('2026/12/08');
+    expect(wrapper.get('.record-detail').text()).toBe('23:50:00 – 2026/12/09 00:15:00');
+  });
 });
