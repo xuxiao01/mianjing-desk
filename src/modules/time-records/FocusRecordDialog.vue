@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { NButton, NModal } from 'naive-ui';
-import { LockKeyhole, Pencil, X } from 'lucide-vue-next';
+import { LockKeyhole, Minus, Pencil, Plus, X } from 'lucide-vue-next';
 import { allocationRows } from './focusAllocation';
 import { draftFocusDuration, formatStudyTime, type FocusDurationDraft } from './focusModel';
+import type { FocusTask } from './focusTasks';
 import type { useFocusTimer } from './useFocusTimer';
 
-const props = defineProps<{ timer: ReturnType<typeof useFocusTimer> }>();
+const props = defineProps<{ timer: ReturnType<typeof useFocusTimer>; siblings: FocusTask[] }>();
 const emit = defineEmits<{ closed: [] }>();
 const {
   session,
   allocationDraft,
+  roundTasks,
+  addReviewTask,
+  removeReviewTask,
   durationDraft,
   reviewOpen,
   reviewRecord,
@@ -34,6 +38,45 @@ const rows = computed(() => {
   const record = reviewRecord.value ?? session.value.pending;
   return record ? allocationRows(record) : [];
 });
+const expanded = ref(false);
+const confirmingZero = ref(false);
+const added = computed(() => new Set(allocationDraft.value?.addedTaskIds));
+const candidates = computed(() => {
+  const parent = session.value.pending?.parentTask;
+  const selected = new Set(roundTasks.value.map(({ id }) => id));
+  if (!parent || !selected.size || selected.size >= 1000) return [];
+  return props.siblings.filter(
+    (task) => task.parentId === parent.id && task.completedAt === null && !selected.has(task.id),
+  );
+});
+const emptyAdditions = computed(() =>
+  rows.value.filter((row) => added.value.has(row.task.id) && !row.percent),
+);
+watch([reviewOpen, () => session.value.pending?.id], () => {
+  expanded.value = false;
+  confirmingZero.value = false;
+});
+watch(rows, () => {
+  confirmingZero.value = false;
+});
+
+async function supplement(task: FocusTask) {
+  finishSlider();
+  addReviewTask(task);
+  if (!candidates.value.length) expanded.value = false;
+  await nextTick();
+  const input = document.getElementById('allocation-' + task.id);
+  const target = input?.matches(':disabled') ? document.getElementById('undo-' + task.id) : input;
+  target?.focus({ preventScroll: true });
+  input?.closest('.allocation-row')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function undoSupplement(id: string) {
+  finishSlider();
+  removeReviewTask(id);
+  if (!added.value.has(id)) focusAllocationControl('supplement-toggle');
+}
+
 const headingId = computed(() =>
   allocationDraft.value ? 'allocation-heading' : 'record-confirmation-heading',
 );
@@ -81,7 +124,30 @@ function focusAllocationControl(id: string) {
     const control = document.getElementById(id);
     const target = control && !control.matches(':disabled') ? control : heading.value;
     target?.focus({ preventScroll: true });
+    const region = target?.closest('.zero-review, .allocation-row') ?? target;
+    region?.scrollIntoView?.({ block: 'nearest' });
   });
+}
+
+async function toggleCandidates() {
+  expanded.value = !expanded.value;
+  if (!expanded.value) return;
+  await nextTick();
+  document.querySelector('#supplement-list li')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function adjustZero() {
+  confirmingZero.value = false;
+  const row = emptyAdditions.value[0];
+  if (!row) return;
+  if (canAdjustShares.value && !allocationDraft.value?.fixedTaskIds.includes(row.task.id)) {
+    focusAllocationControl('allocation-' + row.task.id);
+    return;
+  }
+  const fixed = remainingShare.value
+    ? row
+    : rows.value.find((item, index) => fixedShares.value.has(index) && item.percent > 0);
+  if (fixed) focusAllocationControl('unlock-allocation-' + fixed.task.id);
 }
 
 function finishSlider(index = sliderEdit?.index, focusUnlock = false) {
@@ -142,10 +208,16 @@ function averageRemaining() {
   averagePercentages();
 }
 
-async function saveRecord() {
+async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
   finishSlider();
   editStart.value = null;
+  if (!allowZero && emptyAdditions.value.length && !session.value.submitted) {
+    confirmingZero.value = true;
+    focusAllocationControl('adjust-zero');
+    return;
+  }
+  confirmingZero.value = false;
   await retrySave();
   if (reviewOpen.value) focusReview();
 }
@@ -244,7 +316,7 @@ function adjustDuration(delta: number) {
           <template #icon><X :size="18" aria-hidden="true" /></template>
         </NButton>
       </header>
-      <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord">
+      <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div
           v-if="durationDraft"
           class="record-duration"
@@ -334,6 +406,18 @@ function adjustDuration(delta: number) {
           <div v-for="(row, index) in rows" :key="row.task.id" class="allocation-row">
             <div class="allocation-task">
               <label :for="'allocation-' + row.task.id">{{ row.task.title }}</label>
+              <button
+                v-if="added.has(row.task.id)"
+                :id="'undo-' + row.task.id"
+                type="button"
+                class="added-task"
+                :disabled="reviewLocked"
+                :aria-label="'撤销补选「' + row.task.title + '」'"
+                title="撤销补选"
+                @click="undoSupplement(row.task.id)"
+              >
+                补选 <X :size="13" aria-hidden="true" />
+              </button>
               <NButton
                 v-if="fixedShares.has(index)"
                 :id="'unlock-allocation-' + row.task.id"
@@ -378,6 +462,50 @@ function adjustDuration(delta: number) {
             />
           </div>
         </template>
+        <section v-if="candidates.length" class="supplement">
+          <button
+            id="supplement-toggle"
+            type="button"
+            class="supplement-toggle"
+            :disabled="reviewLocked"
+            :aria-expanded="expanded"
+            aria-controls="supplement-list"
+            @click="toggleCandidates"
+          >
+            <component :is="expanded ? Minus : Plus" :size="16" aria-hidden="true" />
+            补选子任务（{{ candidates.length }}）
+          </button>
+          <ul v-show="expanded" id="supplement-list">
+            <li v-for="task in candidates" :key="task.id">
+              <span>{{ task.title }}</span>
+              <NButton
+                size="small"
+                quaternary
+                :disabled="reviewLocked"
+                :aria-label="'添加「' + task.title + '」'"
+                @click="supplement(task)"
+              >
+                <template #icon><Plus :size="14" aria-hidden="true" /></template>
+                添加
+              </NButton>
+            </li>
+          </ul>
+        </section>
+        <p v-if="added.size && !remainingShare" class="allocation-help muted" role="status">
+          已锁定 100%，请先解锁部分任务，再分配时长。
+        </p>
+        <div v-if="confirmingZero" class="zero-review" role="alert">
+          <span
+            >补选的「{{ emptyAdditions.map((row) => row.task.title).join('」、「') }}」仍为
+            0%，本轮不会计入这些任务的用时。</span
+          >
+          <div class="allocation-buttons">
+            <NButton id="adjust-zero" size="small" @click="adjustZero">返回调整</NButton>
+            <NButton size="small" :disabled="reviewLocked" @click="saveRecord(true)"
+              >继续保存</NButton
+            >
+          </div>
+        </div>
         <p v-if="saveError" class="allocation-error" role="alert">{{ saveError }}</p>
         <div class="allocation-buttons allocation-actions">
           <div class="allocation-buttons">
@@ -391,7 +519,7 @@ function adjustDuration(delta: number) {
             attr-type="submit"
             type="primary"
             :loading="saving"
-            :disabled="saving || controlsBlocked || !reviewRecord"
+            :disabled="saving || controlsBlocked || !reviewRecord || confirmingZero"
           >
             {{ session.submitted && !saving ? '重试保存' : '保存记录' }}
           </NButton>
@@ -595,6 +723,66 @@ function adjustDuration(delta: number) {
 }
 .allocation-row input:disabled {
   cursor: default;
+}
+.supplement-toggle,
+.added-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  border: 0;
+  padding: 0;
+  min-height: 32px;
+  background: transparent;
+  cursor: pointer;
+}
+.added-task {
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 0 6px;
+  border-radius: 5px;
+  min-height: 26px;
+  font-size: 12px;
+}
+.supplement-toggle:hover,
+.added-task:hover {
+  color: var(--heading);
+}
+.supplement-toggle:disabled,
+.added-task:disabled {
+  color: var(--disabled);
+  cursor: default;
+}
+.supplement ul,
+.zero-review {
+  list-style: none;
+  padding: 4px 10px;
+  margin: 6px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.supplement li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+}
+.supplement li + li {
+  border-top: 1px solid var(--line);
+}
+.zero-review {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  padding: 12px;
+  background: var(--surface-2);
+}
+.allocation-task {
+  overflow-wrap: anywhere;
 }
 .allocation-actions {
   justify-content: space-between;

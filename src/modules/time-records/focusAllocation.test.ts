@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   averageFocusShares,
+  removeFocusShare,
   changeFocusShare,
   remainingFocusShare,
   splitByWeight,
@@ -51,4 +52,10 @@ it('单次拖动使用起始权重，拉回时避免累积取整误差', () => {
   const atMax = changeFocusShare(initial, 1, 70, fixed, initial);
   expect(atMax).toEqual([30, 70, 0, 0]);
   expect(changeFocusShare(atMax, 1, 30, fixed, initial)).toEqual(initial);
+});
+
+it('撤销补选按未锁定权重退还份额，没有可接收的任务时拒绝撤销', () => {
+  const rows = [40, 20, 10, 30].map((percent, i) => ({ id: String(i), title: String(i), percent }));
+  expect(removeFocusShare(rows, '3', ['0', '3'])?.map((row) => row.percent)).toEqual([40, 40, 20]);
+  expect(removeFocusShare(rows, '3', ['0', '1', '2'])).toBeNull();
 });

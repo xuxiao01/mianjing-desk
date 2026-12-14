@@ -50,7 +50,7 @@ export function groupFocusChildren(tasks: readonly FocusTask[]) {
   return groups;
 }
 
-function readTask(id: string): FocusTask | null {
+export function readTask(id: string): FocusTask | null {
   const raw = localStorage.getItem(focusTaskPrefix + id);
   if (raw === null) return null;
   try {

@@ -370,7 +370,11 @@ function restoreActionFocus() {
       </template>
     </div>
   </section>
-  <FocusRecordDialog :timer="timer" @closed="restoreActionFocus" />
+  <FocusRecordDialog
+    :timer="timer"
+    :siblings="!tasksUnavailable && roundParent ? (childrenByParent.get(roundParent.id) ?? []) : []"
+    @closed="restoreActionFocus"
+  />
 </template>
 
 <style scoped>

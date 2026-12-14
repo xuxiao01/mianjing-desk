@@ -26,6 +26,7 @@ export type FocusAllocation = FocusTaskSnapshot & { percent: number };
 export interface FocusAllocationDraft {
   open: boolean;
   fixedTaskIds: string[];
+  addedTaskIds?: string[];
 }
 
 export interface FocusDurationDraft {

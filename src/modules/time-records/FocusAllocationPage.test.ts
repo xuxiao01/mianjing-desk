@@ -600,3 +600,108 @@ it('恢复未包含父任务和锁定字段的旧草稿，并在键盘焦点移�
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['algorithms']);
   expect(slider('fundamentals').disabled).toBe(true);
 });
+
+async function reviewWithOmissions(...titles: string[]) {
+  seedGroup();
+  await open();
+  await select(project.id);
+  for (const title of titles) await subtask(title).setValue(false);
+  await click('开始专注');
+  await advance(60_000);
+  await click('结束并记录');
+}
+
+async function pressReview(label: string) {
+  const el = document.querySelector<HTMLButtonElement>(
+    '.allocation-modal [aria-label="' + label + '"]',
+  );
+  expect(el).not.toBeNull();
+  el!.click();
+  await flushPromises();
+}
+
+it('补选只列同组未完成项，保留锁定、总时长和下轮设置，稍后刷新仍可均分', async () => {
+  seedTask({ id: 'other', title: '其他项目' });
+  localStorage.setItem(
+    focusTaskPrefix + 'finished',
+    JSON.stringify({
+      id: 'finished',
+      title: '已完成',
+      parentId: project.id,
+      createdAt: Date.now(),
+      completedAt: Date.now(),
+    }),
+  );
+  await reviewWithOmissions('整理面经');
+  moveSlider('algorithms', 60);
+  releaseSlider('algorithms');
+  await click('补选子任务（1）');
+  await pressReview('添加「整理面经」');
+  expect(stored().pending?.allocations?.map((r) => r.percent)).toEqual([60, 40, 0]);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['algorithms']);
+  expect(document.querySelector('#supplement-toggle')).toBeNull();
+  expect(roundSummary().items).toEqual(testTasks.map((t) => t.title));
+  await click('稍后');
+  page!.unmount();
+  await open();
+  await click('继续分配');
+  expect(stored().allocationDraft?.addedTaskIds).toEqual(['interviews']);
+  await click('均分剩余');
+  await click('保存记录');
+  expect(stored().records).toHaveLength(1);
+  expect(stored().records[0].allocations?.map((r) => r.percent)).toEqual([60, 20, 20]);
+  expect(stored().records[0].elapsedMs).toBe(60_000);
+  expect(stored().excludedSubtaskIds).toEqual(['interviews']);
+});
+
+it('单项可连续补选和撤销，未分配时二次确认，撤销后还原单项', async () => {
+  await reviewWithOmissions('复习八股', '整理面经');
+  await click('+10 秒');
+  await click('补选子任务（2）');
+  await pressReview('添加「复习八股」');
+  await pressReview('添加「整理面经」');
+  expect(stored().pending?.allocations?.map((r) => r.percent)).toEqual([100, 0, 0]);
+  await click('保存记录');
+  expect(stored().records).toHaveLength(0);
+  await click('返回调整');
+  moveSlider('interviews', 30);
+  releaseSlider('interviews');
+  await nextTick();
+  expect(stored().pending?.allocations?.map((r) => r.percent)).toEqual([70, 0, 30]);
+  await pressReview('撤销补选「整理面经」');
+  expect(stored().pending?.allocations?.map((r) => r.percent)).toEqual([100, 0]);
+  await pressReview('撤销补选「复习八股」');
+  expect(stored().allocationDraft).toBeUndefined();
+  expect(stored().pending?.task).toEqual(testTasks[0]);
+  expect(durationReadout().textContent?.trim()).toBe('01:10');
+  await click('保存记录');
+  expect(stored().records[0].elapsedMs).toBe(70_000);
+  expect(stored().records[0].allocations).toBeUndefined();
+});
+
+it('允许确认零比例补选，已有的 100% 锁定不会被自动解锁', async () => {
+  await reviewWithOmissions('整理面经');
+  moveSlider('algorithms', 100);
+  releaseSlider('algorithms');
+  await click('补选子任务（1）');
+  await pressReview('添加「整理面经」');
+  expect(allocation()?.textContent).toContain('请先解锁');
+  expect(slider('interviews').disabled).toBe(true);
+  await click('保存记录');
+  await click('继续保存');
+  expect(stored().records[0].allocations?.map((r) => r.percent)).toEqual([100, 0, 0]);
+});
+
+it('游客补选的任务被删除时保留草稿，撤销补选后可重试', async () => {
+  await reviewWithOmissions('整理面经');
+  await click('补选子任务（1）');
+  await pressReview('添加「整理面经」');
+  await click('平均分配');
+  localStorage.removeItem(focusTaskPrefix + 'interviews');
+  await click('保存记录');
+  expect(stored().records).toHaveLength(0);
+  expect(allocation()?.textContent).toContain('已不可用');
+  await pressReview('撤销补选「整理面经」');
+  await click('保存记录');
+  expect(stored().records[0].allocations).toHaveLength(2);
+});

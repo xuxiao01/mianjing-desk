@@ -5,11 +5,13 @@ import { identity } from '@/modules/auth/session';
 import { personalApi, personalKeys } from '@/modules/personal/api';
 import { personalScope, requirePersonalScope } from '@/modules/personal/access';
 import { focusAccountApi, type AccountFocusSnapshot, type FocusAction } from './focusAccount';
+import { readTask, type FocusTask } from './focusTasks';
 import { ApiError } from '@/shared/api/http';
 import {
   averageFocusShares,
   changeFocusShare,
   remainingFocusShare,
+  removeFocusShare,
   splitByWeight,
 } from './focusAllocation';
 import {
@@ -35,6 +37,8 @@ import {
   readFocusRecord,
   readFocusRecords,
   readFocusSession,
+  storeAccountReview,
+  restoreAccountReview,
   saveFocusRecord,
   writeFocusSession,
 } from './focusStorage';
@@ -108,6 +112,12 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
         ? { fixedTaskIds: [], open: openReview }
         : undefined,
   };
+  const owner = personalScope.value;
+  if (!keepDraft && typeof owner === 'number') {
+    if (snapshot.pending)
+      session.value = restoreAccountReview(owner, snapshot.revision, session.value);
+    else storeAccountReview(owner, snapshot.revision, session.value);
+  }
   if (previous?.round || previous?.pending)
     void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
   if (!keepDraft) saveError.value = '';
@@ -225,6 +235,8 @@ function updateSession(changes: Partial<FocusSession>) {
   session.value = { ...session.value, ...changes };
   const scope = personalScope.value;
   if (scope === 'local') writeFocusSession(session.value);
+  else if (typeof scope === 'number' && accountSnapshot && session.value.pending)
+    storeAccountReview(scope, accountSnapshot.revision, session.value);
 }
 
 function reloadLocalRecords() {
@@ -272,6 +284,7 @@ async function retrySave() {
   const record = reviewRecord.value;
   const scope = personalScope.value;
   if (!record || scope === null || saving.value) return;
+  const additions = allocationDraft.value?.addedTaskIds;
   saveError.value = '';
   if (typeof scope === 'number') {
     if (controlsBlocked.value) return;
@@ -283,8 +296,11 @@ async function retrySave() {
         roundId: record.id,
         elapsedMs: record.elapsedMs,
         shares: record.allocations?.map(({ percent }) => percent),
+        ...(additions?.length && { additionalTaskIds: additions }),
       });
       if (!completed && identity.value === account && session.value.pending?.id === record.id) {
+        if (additions?.length)
+          void queryClient.invalidateQueries({ queryKey: personalKeys.tasks(scope) });
         saveError.value = accountMessage.value || '学习记录保存失败，本轮用时已保留。';
       }
     } finally {
@@ -292,8 +308,19 @@ async function retrySave() {
     }
     return;
   }
-  if (!session.value.submitted) updateSession({ pending: record, submitted: true });
   try {
+    if (!session.value.submitted) {
+      if (
+        additions?.some((id) => {
+          const task = readTask(id);
+          return !task || task.completedAt !== null || task.parentId !== record.parentTask?.id;
+        })
+      ) {
+        saveError.value = '补选的子任务已不可用，请撤销后重新选择';
+        return;
+      }
+      updateSession({ pending: record, submitted: true });
+    }
     acceptSavedRecord(saveFocusRecord(record));
   } catch {
     saveError.value = '学习记录保存失败，本轮用时已保留。';
@@ -319,6 +346,68 @@ function setReviewOpen(open: boolean) {
 function setReviewDuration(values: Partial<Pick<FocusDurationDraft, 'minutes' | 'seconds'>>) {
   if (!durationDraft.value || reviewLocked.value) return;
   updateSession({ durationDraft: { ...durationDraft.value, ...values } });
+}
+
+function addReviewTask(task: FocusTask) {
+  const pending = session.value.pending;
+  if (
+    !pending?.parentTask ||
+    reviewLocked.value ||
+    task.parentId !== pending.parentTask.id ||
+    task.completedAt !== null ||
+    roundTasks.value.some(({ id }) => id === task.id)
+  )
+    return;
+  const original =
+    pending.allocations ??
+    (pending.task?.id ? [{ id: pending.task.id, title: pending.task.title, percent: 100 }] : []);
+  if (!original.length || original.length >= 1000) return;
+  const draft = allocationDraft.value;
+  const rest = { ...pending };
+  delete rest.task;
+  saveError.value = '';
+  updateSession({
+    pending: {
+      ...rest,
+      allocations: [...original, { id: task.id, title: task.title, percent: 0 }],
+    },
+    allocationDraft: {
+      open: true,
+      fixedTaskIds: draft?.fixedTaskIds ?? [],
+      addedTaskIds: [...(draft?.addedTaskIds ?? []), task.id],
+    },
+  });
+}
+
+function removeReviewTask(id: string) {
+  const pending = session.value.pending;
+  const draft = allocationDraft.value;
+  if (reviewLocked.value || !pending?.allocations || !draft?.addedTaskIds?.includes(id)) return;
+  const remaining = removeFocusShare(pending.allocations, id, draft.fixedTaskIds);
+  if (!remaining) {
+    saveError.value = '请先解锁其他任务，以便接收撤销后释放的时长。';
+    return;
+  }
+  saveError.value = '';
+  if (remaining.length === 1) {
+    const { id, title } = remaining[0];
+    const rest = { ...pending };
+    delete rest.allocations;
+    updateSession({
+      pending: { ...rest, task: { id, title } },
+      allocationDraft: undefined,
+      durationDraft: durationDraft.value && { ...durationDraft.value, open: true },
+    });
+    return;
+  }
+  updateSession({
+    pending: { ...pending, allocations: remaining },
+    allocationDraft: {
+      ...draft,
+      fixedTaskIds: draft.fixedTaskIds.filter((key) => key !== id),
+      addedTaskIds: draft.addedTaskIds.filter((key) => key !== id),
+    },
+  });
 }
 
 function changePercent(index: number, value: number, weights?: readonly number[]) {
@@ -679,6 +768,8 @@ export function useFocusTimer() {
     canAdjustShares,
     setReviewOpen,
     setReviewDuration,
+    addReviewTask,
+    removeReviewTask,
     changePercent,
     fixShare,
     unfixShare,

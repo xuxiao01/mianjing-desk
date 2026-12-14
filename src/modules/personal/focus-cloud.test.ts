@@ -145,3 +145,69 @@ it('切换游客后忽略迟到的云端响应，保留游客记录', async () =
   expect(timer.records.value.map(({ id }) => id)).toEqual(['guest-local']);
   expect(timer.lastRecord.value).toBeNull();
 });
+
+it('账号刷新后仅恢复相同轮次的补选与锁定，保存按原任务加补选顺序提交', async () => {
+  const parentTask = { id: 'parent', title: '项目' };
+  const task = { id: 'a', title: '原任务' };
+  const pending = { ...record, task, parentTask };
+  const added = {
+    id: 'b',
+    title: '补选任务',
+    parentId: parentTask.id,
+    createdAt: start,
+    completedAt: null,
+  };
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue({ ...review, pending });
+  const send = vi
+    .spyOn(focusAccountApi, 'send')
+    .mockRejectedValueOnce(new ApiError('补选的子任务已不可用', 409));
+  let timer = openClock();
+  await flushPromises();
+  timer.setReviewOpen(true);
+  timer.addReviewTask(added);
+  timer.addReviewTask(added);
+  timer.addReviewTask({ ...added, id: 'c', parentId: 'other' });
+  timer.setReviewDuration({ minutes: '1', seconds: '5' });
+  timer.changePercent(1, 30);
+  timer.fixShare(1);
+  timer.setReviewOpen(false);
+  wrapper!.unmount();
+  timer = openClock();
+  await flushPromises();
+  expect(timer.reviewOpen.value).toBe(false);
+  expect(timer.reviewRecord.value?.elapsedMs).toBe(65_000);
+  expect(timer.reviewRecord.value?.allocations?.map((row) => row.percent)).toEqual([70, 30]);
+  expect(timer.allocationDraft.value).toMatchObject({ addedTaskIds: ['b'], fixedTaskIds: ['b'] });
+  timer.setReviewOpen(true);
+  await timer.retrySave();
+  expect(send).toHaveBeenCalledWith(
+    {
+      action: 'save',
+      roundId: 'round',
+      elapsedMs: 65_000,
+      shares: [70, 30],
+      additionalTaskIds: ['b'],
+    },
+    3,
+  );
+  expect(timer.saveError.value).toContain('不可用');
+  expect(timer.reviewOpen.value).toBe(true);
+  timer.removeReviewTask('b');
+  expect(timer.reviewRecord.value?.task).toEqual(task);
+  send.mockResolvedValueOnce({ session: { ...idle, revision: 4 }, record: pending });
+  await timer.retrySave();
+  expect(send.mock.lastCall?.[0]).not.toHaveProperty('additionalTaskIds');
+  expect(sessionStorage.getItem('mianjing.focus-review.v1.2')).toBeNull();
+});
+
+it('服务器已有另一轮待确认记录时丢弃上一轮草稿', async () => {
+  const status = vi.spyOn(focusAccountApi, 'status').mockResolvedValue(review);
+  let timer = openClock();
+  await flushPromises();
+  timer.setReviewDuration({ minutes: '99', seconds: '1' });
+  wrapper!.unmount();
+  status.mockResolvedValue({ ...review, pending: { ...record, id: 'another-round' } });
+  timer = openClock();
+  await flushPromises();
+  expect(timer.reviewRecord.value?.elapsedMs).toBe(record.elapsedMs);
+});

@@ -84,3 +84,24 @@ export function changeFocusShare(
   next[index] = Math.min(remainingFocusShare(percentages, fixed), Math.max(0, value));
   return distributeRemainingShares(next, new Set([...fixed, index]), weights);
 }
+
+// Removing a supplemental row returns its share only to unlocked rows.
+export function removeFocusShare(
+  rows: NonNullable<FocusRecord['allocations']>,
+  id: string,
+  fixedIds: readonly string[],
+) {
+  const remaining = rows.filter((row) => row.id !== id);
+  const adjustable = remaining.filter((row) => !fixedIds.includes(row.id));
+  const released = rows.find((row) => row.id === id)?.percent ?? 0;
+  if (!released) return remaining;
+  if (!adjustable.length) return null;
+  const portions = splitByWeight(
+    released,
+    adjustable.map((row) => row.percent),
+  );
+  let index = 0;
+  return remaining.map((row) =>
+    fixedIds.includes(row.id) ? row : { ...row, percent: row.percent + portions[index++] },
+  );
+}

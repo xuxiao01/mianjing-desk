@@ -107,8 +107,16 @@ function taskIds(value: unknown): string[] {
 
 function readAllocationDraft(value: unknown, pending: FocusRecord): FocusAllocationDraft {
   const draft = value as Partial<FocusAllocationDraft> | null;
+  const ids = taskIds(draft?.addedTaskIds);
+  const rows = pending.allocations ?? [];
+  const validAdditions =
+    pending.parentTask &&
+    ids.length &&
+    ids.length < rows.length &&
+    ids.every((id, index) => rows[rows.length - ids.length + index].id === id);
   return {
     open: draft?.open !== false,
+    ...(validAdditions && { addedTaskIds: ids }),
     fixedTaskIds: taskIds(draft?.fixedTaskIds).filter((id) =>
       pending.allocations?.some((task) => task.id === id),
     ),
@@ -138,6 +146,60 @@ function validateTask<T extends FocusRound | FocusRecord>(entry: T): T {
   const parentTask = isFocusTaskSnapshot(entry.parentTask) ? entry.parentTask : undefined;
   if (task === entry.task && parentTask === entry.parentTask) return entry;
   return { ...entry, task, parentTask };
+}
+
+// Only restore review edits after the server confirms the same account, round and revision.
+const reviewKey = (owner: number) => 'mianjing.focus-review.v1.' + owner;
+
+export function storeAccountReview(owner: number, revision: number, session: FocusSession) {
+  try {
+    const { pending, durationDraft, allocationDraft } = session;
+    if (!pending) sessionStorage.removeItem(reviewKey(owner));
+    else
+      sessionStorage.setItem(
+        reviewKey(owner),
+        JSON.stringify({
+          revision,
+          roundId: pending.id,
+          allocations: pending.allocations,
+          durationDraft,
+          allocationDraft,
+        }),
+      );
+  } catch {
+    // Storage may be disabled. The live draft is still available.
+  }
+}
+
+export function restoreAccountReview(
+  owner: number,
+  revision: number,
+  session: FocusSession,
+): FocusSession {
+  const pending = session.pending;
+  if (!pending) return session;
+  try {
+    const saved = parseObject(sessionStorage.getItem(reviewKey(owner)));
+    if (saved?.roundId !== pending.id || saved.revision !== revision) return session;
+    const rows = saved.allocations;
+    const durationDraft = session.durationDraft
+      ? (readDurationDraft(saved.durationDraft, !!rows) ?? session.durationDraft)
+      : undefined;
+    if (rows === undefined) return { ...session, durationDraft };
+    const record = { ...pending, task: undefined, allocations: rows };
+    if (!isFocusRecord(record) || !record.allocations) return session;
+    const draft = readAllocationDraft(saved.allocationDraft, record);
+    const original = pending.allocations ?? (pending.task ? [pending.task] : []);
+    if (
+      !original.length ||
+      original.length + (draft.addedTaskIds?.length ?? 0) !== record.allocations.length ||
+      original.some(({ id }, i) => record.allocations?.[i].id !== id)
+    )
+      return session;
+    return { ...session, pending: record, allocationDraft: draft, durationDraft };
+  } catch {
+    return session;
+  }
 }
 
 function timerKey(owner?: number) {

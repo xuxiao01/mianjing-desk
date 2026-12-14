@@ -25,7 +25,13 @@ export type FocusAction =
     }
   | { action: 'start' }
   | { action: 'pause' | 'resume' | 'finish' | 'discard'; roundId: string }
-  | { action: 'save'; roundId: string; elapsedMs: number; shares?: number[] };
+  | {
+      action: 'save';
+      roundId: string;
+      elapsedMs: number;
+      shares?: number[];
+      additionalTaskIds?: string[];
+    };
 
 export interface FocusDevice {
   id: string;
