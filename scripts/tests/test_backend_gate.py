@@ -16,7 +16,7 @@ class GateTests(unittest.TestCase):
     def test_ready_contract_and_guest_read_only(self):
         health = {
             'status': 'ready', 'apiVersion': 1, 'commit': 'a' * 40,
-            'capabilities': ['personal-data-v1', 'focus-allocations-v1', 'focus-subtasks-v1', 'focus-account-v1'],
+            'capabilities': ['personal-data-v1', 'focus-allocations-v1', 'focus-subtasks-v1', 'focus-account-v1', 'focus-multi-parent-v1'],
         }
         with patch('urllib.request.urlopen',side_effect=self.responses(health)) as fetch:
             check_backend()
@@ -45,3 +45,13 @@ class GateTests(unittest.TestCase):
         with patch('urllib.request.urlopen',side_effect=self.responses(health)) as fetch:
             with self.assertRaises(RuntimeError):check_backend()
             self.assertEqual(fetch.call_count,1)
+
+    def test_missing_multi_parent_focus_stops_before_publish(self):
+        health = {
+            'status': 'ready', 'apiVersion': 1, 'commit': 'a' * 40,
+            'capabilities': ['personal-data-v1', 'focus-allocations-v1', 'focus-subtasks-v1', 'focus-account-v1'],
+        }
+        with patch('urllib.request.urlopen', side_effect=self.responses(health)) as fetch:
+            with self.assertRaises(RuntimeError):
+                check_backend()
+            self.assertEqual(fetch.call_count, 1)

@@ -132,3 +132,24 @@ it('任务时长按北京时间的开始日归属，覆盖跨午夜边界', () =
     summarizeTaskFocus(records, { start: day, end: nextDay }, [], 'Asia/Shanghai'),
   ).toMatchObject([{ title: other.title, seconds: 5 }]);
 });
+
+it('跨组分配按快照汇总，同名子任务与直接计时都只记一次', () => {
+  const groups = summarizeTaskFocus(
+    [
+      record('multi', 60000, {
+        allocations: [
+          { id: 'x', title: '修改', parentTask: project, percent: 40 },
+          { id: 'y', title: '修改', parentTask: other, percent: 30 },
+          { id: 'z', title: '编写', parentTask: project, percent: 20 },
+          { id: 'direct', title: '阅读', parentTask: { id: 'direct', title: '阅读' }, percent: 10 },
+        ],
+      }),
+    ],
+    range,
+    [],
+  );
+  expect(groups.map((group) => group.seconds)).toEqual([36, 18, 6]);
+  expect(groups[0].children.map((child) => child.seconds)).toEqual([24, 12]);
+  expect(groups[1].children[0].seconds).toBe(18);
+  expect(groups[2].children).toHaveLength(0);
+});

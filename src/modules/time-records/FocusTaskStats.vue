@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { ArrowLeft, ChevronRight } from 'lucide-vue-next';
+import { focusTaskColors } from './focusTaskColors';
 import { formatTaskFocusDuration, type FocusTaskStatGroup } from './focusTaskStats';
 
 const props = defineProps<{ groups: readonly FocusTaskStatGroup[] }>();
 const chartConfig = {
-  colors: ['#5269a8', '#509087', '#c08a54', '#846bab', '#b05d77', '#688550'],
+  colors: focusTaskColors,
   separatorDegrees: 1.25,
 };
 

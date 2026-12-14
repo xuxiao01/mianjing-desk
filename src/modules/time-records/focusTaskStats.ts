@@ -4,6 +4,7 @@ import { focusRecordTime, type FocusRange } from './focusStats';
 import type { FocusTask } from './focusTasks';
 
 interface TaskPortion {
+  parentTask?: FocusRecord['parentTask'];
   task?: FocusRecord['task'];
   elapsedMs: number;
 }
@@ -85,7 +86,11 @@ export function summarizeTaskFocus(
   for (const { parentId } of tasks) {
     if (parentId) parents.add(`task:${parentId}`);
   }
-  for (const { parentTask } of records) {
+  for (const { parentTask, allocations } of records) {
+    for (const item of allocations ?? []) {
+      if (item.parentTask && item.id !== item.parentTask.id)
+        parents.add('task:' + item.parentTask.id);
+    }
     if (parentTask) parents.add(`task:${parentTask.id}`);
   }
 
@@ -140,6 +145,25 @@ export function summarizeTaskFocus(
     const time = focusRecordTime(record, timeZone);
     if (time < range.start || time >= range.end || elapsedMs <= 0) continue;
     const portions = portionsOf(record);
+    if (record.allocations?.[0]?.parentTask) {
+      for (const portion of portions) {
+        const parent = portion.parentTask;
+        if (!parent || parent.id === portion.task?.id) {
+          addStandalone(portion, record);
+          continue;
+        }
+        const group = ident(parent, record);
+        const child = ident(portion.task, record);
+        addChild(
+          getGroup(group.key, group.title, endedAt),
+          child.key,
+          child.title,
+          endedAt,
+          portion.elapsedMs,
+        );
+      }
+      continue;
+    }
     const parentMs = parentTask ? (parentTask.elapsedMs ?? elapsedMs) : 0;
     if (!parentTask || !Number.isSafeInteger(parentMs) || parentMs <= 0 || parentMs > elapsedMs) {
       for (const portion of portions) addStandalone(portion, record);

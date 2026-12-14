@@ -10,6 +10,8 @@ import {
   type FocusRecord,
   type FocusRound,
   type FocusSession,
+  type FocusSelection,
+  type FocusItem,
   type FocusTaskSnapshot,
   type TomatoReward,
 } from './focusModel';
@@ -43,11 +45,18 @@ function isTimestampOrNull(value: unknown): value is number | null {
   return value === null || isTimestamp(value);
 }
 
-function uniqueTasks(value: unknown): value is FocusTaskSnapshot[] {
+function isItem(value: unknown): value is FocusItem {
+  if (!isFocusTaskSnapshot(value)) return false;
+  const parent = (value as FocusItem).parentTask;
+  return parent === undefined || isFocusTaskSnapshot(parent);
+}
+
+function uniqueTasks(value: unknown): value is FocusItem[] {
   return (
     Array.isArray(value) &&
     value.length >= 2 &&
-    value.every(isFocusTaskSnapshot) &&
+    value.every(isItem) &&
+    value.every((item) => !!item.parentTask === !!value[0].parentTask) &&
     new Set(value.map(({ id }) => id)).size === value.length
   );
 }
@@ -110,7 +119,7 @@ function readAllocationDraft(value: unknown, pending: FocusRecord): FocusAllocat
   const ids = taskIds(draft?.addedTaskIds);
   const rows = pending.allocations ?? [];
   const validAdditions =
-    pending.parentTask &&
+    (pending.parentTask || rows[0]?.parentTask) &&
     ids.length &&
     ids.length < rows.length &&
     ids.every((id, index) => rows[rows.length - ids.length + index].id === id);
@@ -206,6 +215,25 @@ function timerKey(owner?: number) {
   return owner === undefined ? sessionKey : 'mianjing.focus-session.cloud.v1.' + owner;
 }
 
+const selectionKey = 'mianjing.focus-selection.v1';
+
+function readSelection(saved: Record<string, unknown> | null): FocusSelection {
+  if (!saved || !['single', 'multi'].includes(String(saved.selectionMode))) return {};
+  return {
+    selectionMode: saved.selectionMode === 'multi' ? 'multi' : 'single',
+    selectedParentIds: taskIds(saved.selectedParentIds),
+    multiExcludedSubtaskIds: taskIds(saved.multiExcludedSubtaskIds),
+  };
+}
+
+export function rememberSelection(selection: FocusSelection) {
+  try {
+    localStorage.setItem(selectionKey, JSON.stringify(selection));
+  } catch {
+    // The session still holds the selection when storage is unavailable.
+  }
+}
+
 export function writeFocusSession(session: FocusSession, owner?: number) {
   try {
     sessionStorage.setItem(timerKey(owner), JSON.stringify(session));
@@ -236,6 +264,7 @@ export function readFocusSession(owner?: number): FocusSession {
         minutes: isFocusMinutes(saved.minutes) ? saved.minutes : initial.minutes,
         round: !pending && isFocusRound(saved.round) ? validateTask(saved.round) : null,
         pending,
+        ...readSelection(saved),
         selectedTaskId: typeof saved.selectedTaskId === 'string' ? saved.selectedTaskId : undefined,
         ...(saved.excludedSubtaskIds !== undefined && {
           excludedSubtaskIds: taskIds(saved.excludedSubtaskIds),
@@ -251,6 +280,7 @@ export function readFocusSession(owner?: number): FocusSession {
     }
 
     if (owner !== undefined) return initial;
+    Object.assign(initial, readSelection(parseObject(localStorage.getItem(selectionKey))));
     const old = parseObject(sessionStorage.getItem(legacyKey));
     if (!old || !isMs(old.elapsedMs) || !isTimestampOrNull(old.startedAt)) return initial;
     if (old.elapsedMs === 0 && old.startedAt === null) return initial;

@@ -1,7 +1,7 @@
 import { request } from '@/shared/api/http';
-import type { FocusMode, FocusRecord, FocusRound } from './focusModel';
+import type { FocusMode, FocusRecord, FocusRound, FocusSelection } from './focusModel';
 
-export interface AccountFocusSnapshot {
+export interface AccountFocusSnapshot extends FocusSelection {
   revision: number;
   serverNow: number;
   statsTimeZone: 'Asia/Shanghai';
@@ -16,13 +16,13 @@ export interface AccountFocusSnapshot {
 }
 
 export type FocusAction =
-  | {
+  | (FocusSelection & {
       action: 'configure';
       mode?: FocusMode;
       minutes?: number;
       selectedTaskId?: string | null;
       excludedSubtaskIds?: string[];
-    }
+    })
   | { action: 'start' }
   | { action: 'pause' | 'resume' | 'finish' | 'discard'; roundId: string }
   | {
@@ -30,6 +30,7 @@ export type FocusAction =
       roundId: string;
       elapsedMs: number;
       shares?: number[];
+      taskShares?: { id: string; percent: number }[];
       additionalTaskIds?: string[];
     };
 

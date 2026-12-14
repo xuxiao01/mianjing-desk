@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { NButton, NModal } from 'naive-ui';
-import { LockKeyhole, Minus, Pencil, Plus, X } from 'lucide-vue-next';
+import { LockKeyhole, LockKeyholeOpen, Minus, Pencil, Plus, X } from 'lucide-vue-next';
+import FocusAllocationRing from './FocusAllocationRing.vue';
+import { focusTaskColors } from './focusTaskColors';
 import { allocationRows } from './focusAllocation';
 import { draftFocusDuration, formatStudyTime, type FocusDurationDraft } from './focusModel';
 import type { FocusTask } from './focusTasks';
@@ -13,6 +15,7 @@ const {
   session,
   allocationDraft,
   roundTasks,
+  roundParents,
   addReviewTask,
   removeReviewTask,
   durationDraft,
@@ -34,25 +37,101 @@ const {
   canAdjustShares,
   averagePercentages,
 } = props.timer;
+// Keep colors stable when a supplemental task is removed or added again.
+const taskColors = new Map<string, string>();
+watch(
+  () => session.value.pending?.id,
+  () => taskColors.clear(),
+  { flush: 'sync' },
+);
+watch(
+  () => session.value.pending?.allocations,
+  (allocations) => {
+    for (const task of allocations ?? []) {
+      if (!taskColors.has(task.id))
+        taskColors.set(task.id, focusTaskColors[taskColors.size % focusTaskColors.length]);
+    }
+  },
+  { immediate: true, flush: 'sync' },
+);
 const rows = computed(() => {
   const record = reviewRecord.value ?? session.value.pending;
-  return record ? allocationRows(record) : [];
+  return record
+    ? allocationRows(record).map((row) => ({ ...row, color: taskColors.get(row.task.id)! }))
+    : [];
 });
+// Keep editor indices tied to the snapshot even when a new row is shown in an earlier group.
+const groups = computed(() => {
+  type Row = (typeof rows.value)[number];
+  const result = new Map<
+    string,
+    {
+      title?: string;
+      percent: number;
+      seconds: number;
+      entries: { row: Row; index: number }[];
+    }
+  >();
+  rows.value.forEach((row, index) => {
+    const key = row.parentTask?.id ?? '';
+    if (!result.has(key))
+      result.set(key, {
+        title: row.parentTask?.title,
+        percent: 0,
+        seconds: 0,
+        entries: [],
+      });
+    const group = result.get(key)!;
+    group.entries.push({ row, index });
+    group.percent += row.percent;
+    group.seconds += row.displaySeconds;
+  });
+  return result;
+});
+function taskLabel(task: FocusTask) {
+  const parent = roundParents.value.get(task.parentId ?? '');
+  return !session.value.pending?.parentTask && parent
+    ? parent.title + ' / ' + task.title
+    : task.title;
+}
+const ringRows = computed(() =>
+  [...groups.value.values()].flatMap((group) => group.entries.map((entry) => entry.row)),
+);
+const selectedId = ref<string>();
+const activeIndex = computed(() => {
+  const selected = rows.value.findIndex((row) => row.task.id === selectedId.value);
+  if (selected >= 0) return selected;
+  return Math.max(
+    0,
+    rows.value.findIndex((_, i) => !fixedShares.value.has(i)),
+  );
+});
+const active = computed(() => rows.value[activeIndex.value]);
+const adjustable = computed(
+  () => canAdjustShares.value && !fixedShares.value.has(activeIndex.value),
+);
 const expanded = ref(false);
 const confirmingZero = ref(false);
 const added = computed(() => new Set(allocationDraft.value?.addedTaskIds));
 const candidates = computed(() => {
-  const parent = session.value.pending?.parentTask;
+  const parents = roundParents.value;
   const selected = new Set(roundTasks.value.map(({ id }) => id));
-  if (!parent || !selected.size || selected.size >= 1000) return [];
+  if (!parents.size || !selected.size || selected.size >= 1000) return [];
   return props.siblings.filter(
-    (task) => task.parentId === parent.id && task.completedAt === null && !selected.has(task.id),
+    (task) =>
+      task.parentId &&
+      parents.has(task.parentId) &&
+      task.completedAt === null &&
+      !selected.has(task.id),
   );
 });
 const emptyAdditions = computed(() =>
   rows.value.filter((row) => added.value.has(row.task.id) && !row.percent),
 );
 watch([reviewOpen, () => session.value.pending?.id], () => {
+  selectedId.value = undefined;
+  percentEdit.value = null;
+  finishSlider();
   expanded.value = false;
   confirmingZero.value = false;
 });
@@ -63,6 +142,7 @@ watch(rows, () => {
 async function supplement(task: FocusTask) {
   finishSlider();
   addReviewTask(task);
+  selectedId.value = task.id;
   if (!candidates.value.length) expanded.value = false;
   await nextTick();
   const input = document.getElementById('allocation-' + task.id);
@@ -74,7 +154,10 @@ async function supplement(task: FocusTask) {
 function undoSupplement(id: string) {
   finishSlider();
   removeReviewTask(id);
-  if (!added.value.has(id)) focusAllocationControl('supplement-toggle');
+  if (!added.value.has(id)) {
+    if (selectedId.value === id) selectedId.value = undefined;
+    focusAllocationControl('supplement-toggle');
+  }
 }
 
 const headingId = computed(() =>
@@ -87,12 +170,6 @@ const editStart = ref<FocusDurationDraft | null>(null);
 const durationFields = [
   { field: 'minutes', label: '分钟' },
   { field: 'seconds', label: '秒' },
-] as const;
-const quickAdjustments = [
-  { delta: -60, label: '−1 分', name: '减少 1 分钟' },
-  { delta: -10, label: '−10 秒', name: '减少 10 秒' },
-  { delta: 10, label: '+10 秒', name: '增加 10 秒' },
-  { delta: 60, label: '+1 分', name: '增加 1 分钟' },
 ] as const;
 const displayedDuration = computed(() => {
   const record = reviewRecord.value;
@@ -107,17 +184,44 @@ const editingDuration = computed(
     (editStart.value !== null || !reviewRecord.value),
 );
 const longDuration = computed(() => (durationDraft.value?.minutes.length ?? 0) > 5);
-let sliderEdit: { index: number; keyboard: boolean; initial: readonly number[] } | null = null;
-const sliderKeys = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+const percentEdit = ref<{ id: string; value: string } | null>(null);
+let sliderWeights: number[] | undefined;
+
+function selectTask(id: string, reveal = false) {
+  finishSlider();
+  selectedId.value = id;
+  if (reveal) focusAllocationControl('pick-' + id);
+}
+
+function toggleLock(index: number) {
+  const id = rows.value[index].task.id;
+  selectTask(id);
+  if (fixedShares.value.has(index)) unfixShare(id);
+  else fixShare(index);
+}
+
+function editPercent(id: string, event: FocusEvent) {
+  selectTask(id);
+  (event.currentTarget as HTMLInputElement).select();
+}
+
+function commitPercent() {
+  const edit = percentEdit.value;
+  if (!edit) return;
+  percentEdit.value = null;
+  const index = rows.value.findIndex((row) => row.task.id === edit.id);
+  const text = edit.value.trim();
+  if (index >= 0 && /^\d+$/.test(text))
+    changePercent(index, Math.min(Number(text), remainingShare.value));
+}
+
+function closePercent(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') percentEdit.value = null;
+  (event.currentTarget as HTMLInputElement).blur();
+}
 
 function focusAllocationControl(id: string) {
   void nextTick(() => {
@@ -141,66 +245,43 @@ function adjustZero() {
   const row = emptyAdditions.value[0];
   if (!row) return;
   if (canAdjustShares.value && !allocationDraft.value?.fixedTaskIds.includes(row.task.id)) {
+    selectTask(row.task.id);
     focusAllocationControl('allocation-' + row.task.id);
     return;
   }
-  const fixed = remainingShare.value
-    ? row
-    : rows.value.find((item, index) => fixedShares.value.has(index) && item.percent > 0);
-  if (fixed) focusAllocationControl('unlock-allocation-' + fixed.task.id);
+  const fixed =
+    allocationDraft.value?.fixedTaskIds.includes(row.task.id) && remainingShare.value
+      ? row
+      : rows.value.find((item, index) => fixedShares.value.has(index) && item.percent > 0);
+  if (fixed) focusAllocationControl('lock-allocation-' + fixed.task.id);
 }
 
-function finishSlider(index = sliderEdit?.index, focusUnlock = false) {
-  if (!sliderEdit || sliderEdit.index !== index) return;
-  const { initial } = sliderEdit;
-  sliderEdit = null;
-  const row = rows.value[index];
-  if (!row || row.percent === initial[index]) return;
-  if (fixShare(index) && focusUnlock) focusAllocationControl('unlock-allocation-' + row.task.id);
+function finishSlider() {
+  sliderWeights = undefined;
 }
 
-function startSlider(index: number, keyboard: boolean) {
-  if (sliderEdit?.index === index) {
-    sliderEdit.keyboard = keyboard;
-    return;
-  }
-  finishSlider();
-  const initial = session.value.pending?.allocations?.map(({ percent }) => percent);
-  if (initial) sliderEdit = { index, keyboard, initial };
-}
-
-function changeSlider(index: number, event: Event) {
-  if (sliderEdit?.index !== index) startSlider(index, false);
+function changeSlider(event: Event) {
+  // Use the same weights for the entire drag, including a detour through 100%.
+  sliderWeights ??= rows.value.map((row) => row.percent);
   changePercent(
-    index,
+    activeIndex.value,
     (event.currentTarget as HTMLInputElement).valueAsNumber,
-    sliderEdit?.initial,
+    sliderWeights,
   );
 }
 
-function commitSliderChange(index: number, event: Event) {
-  if (!sliderEdit?.keyboard) finishSlider(index, document.activeElement === event.currentTarget);
-}
-
-function handleSliderKey(index: number, event: KeyboardEvent) {
-  if (sliderKeys.has(event.key)) startSlider(index, true);
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    finishSlider(index, true);
-  }
+function assignRemaining() {
+  finishSlider();
+  changePercent(activeIndex.value, remainingShare.value);
 }
 
 function updateReviewOpen(open: boolean) {
   if (!open) {
+    commitPercent();
     finishSlider();
     editStart.value = null;
   }
   setReviewOpen(open);
-}
-
-function unlockSlider(id: string) {
-  unfixShare(id);
-  focusAllocationControl('allocation-' + id);
 }
 
 function averageRemaining() {
@@ -210,6 +291,7 @@ function averageRemaining() {
 
 async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
+  commitPercent();
   finishSlider();
   editStart.value = null;
   if (!allowZero && emptyAdditions.value.length && !session.value.submitted) {
@@ -219,7 +301,13 @@ async function saveRecord(allowZero = false) {
   }
   confirmingZero.value = false;
   await retrySave();
-  if (reviewOpen.value) focusReview();
+  if (reviewOpen.value) {
+    focusReview();
+    await nextTick();
+    document
+      .querySelector('.allocation-modal .allocation-error')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }
 }
 
 function focusReview() {
@@ -265,30 +353,13 @@ function handleDurationKey(event: KeyboardEvent) {
     focusReview();
   }
 }
-
-function adjustedDuration(delta: number) {
-  if (reviewLocked.value || !reviewRecord.value) return null;
-  const current = Math.floor(reviewRecord.value.elapsedMs / 1000) * 1000;
-  const next = Math.max(1000, current + delta * 1000);
-  return next !== current && Number.isSafeInteger(next) ? next : null;
-}
-
-function adjustDuration(delta: number) {
-  const elapsedMs = adjustedDuration(delta);
-  if (elapsedMs === null) return;
-  setReviewDuration(draftFocusDuration(elapsedMs));
-  editStart.value = null;
-  if (delta < 0 && elapsedMs === 1000) {
-    void nextTick(() => durationButton.value?.focus({ preventScroll: true }));
-  }
-}
 </script>
 
 <template>
   <NModal
     :show="reviewOpen"
     :mask-closable="!saving"
-    :close-on-esc="!saving && !editingDuration"
+    :close-on-esc="!saving && !editingDuration && !percentEdit"
     :auto-focus="false"
     @update:show="updateReviewOpen"
     @after-enter="focusReview"
@@ -306,6 +377,9 @@ function adjustDuration(delta: number) {
         <h2 :id="headingId" ref="heading" tabindex="-1">
           {{ allocationDraft ? '分配专注时长' : '记录专注' }}
         </h2>
+        <span v-if="allocationDraft" class="allocation-overview muted"
+          >合计 {{ rows.reduce((total, row) => total + row.percent, 0) }}%</span
+        >
         <NButton
           quaternary
           circle
@@ -317,153 +391,272 @@ function adjustDuration(delta: number) {
         </NButton>
       </header>
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
-        <div
-          v-if="durationDraft"
-          class="record-duration"
-          :class="{ 'duration-long': longDuration }"
-        >
-          <div
-            v-if="editingDuration"
-            class="duration-clock duration-editor"
-            role="group"
-            aria-label="编辑记录用时"
-          >
-            <template v-for="{ field, label } in durationFields" :key="field">
-              <span v-if="field === 'seconds'" aria-hidden="true">:</span>
-              <input
-                :id="'focus-record-' + field"
-                class="duration-input"
-                type="text"
-                inputmode="numeric"
-                :value="durationDraft[field]"
-                :aria-label="label"
-                :aria-invalid="!reviewRecord"
-                :aria-describedby="reviewRecord ? undefined : 'focus-record-duration-error'"
-                :style="{
-                  inlineSize:
-                    Math.min(
-                      field === 'minutes' ? 12 : 2,
-                      Math.max(2, durationDraft[field].length),
-                    ) + 'ch',
-                }"
-                @input="setReviewDuration({ [field]: ($event.target as HTMLInputElement).value })"
-              />
-            </template>
-          </div>
-          <button
-            v-else-if="displayedDuration"
-            ref="durationButton"
-            class="duration-clock duration-readout"
-            type="button"
-            :aria-label="
-              '修改记录用时，当前 ' +
-              displayedDuration.minutes +
-              ' 分 ' +
-              displayedDuration.seconds +
-              ' 秒'
-            "
-            :disabled="reviewLocked"
-            @click="startDurationEdit"
-          >
-            <span>{{ displayedDuration.minutes }}:{{ displayedDuration.seconds }}</span>
-            <Pencil v-if="!reviewLocked" class="duration-pencil" :size="16" aria-hidden="true" />
-          </button>
-          <div class="duration-adjustments" role="group" aria-label="快速调整用时">
-            <button
-              v-for="{ delta, label, name } in quickAdjustments"
-              :key="delta"
-              class="duration-step"
-              type="button"
-              :aria-label="name"
-              :disabled="adjustedDuration(delta) === null"
-              @click="adjustDuration(delta)"
+        <div class="allocation-body">
+          <div :class="{ 'allocation-layout': allocationDraft }">
+            <div
+              class="record-duration"
+              :class="{
+                'duration-long': longDuration,
+                'duration-medium': durationDraft?.minutes.length === 5,
+              }"
             >
-              {{ label }}
-            </button>
+              <div class="duration-dial">
+                <FocusAllocationRing
+                  v-if="allocationDraft && active"
+                  :rows="ringRows"
+                  :active-id="active.task.id"
+                  @select="selectTask($event, true)"
+                />
+                <div class="duration-center">
+                  <span v-if="allocationDraft" class="duration-caption muted">总时长</span>
+                  <div
+                    v-if="durationDraft && editingDuration"
+                    class="duration-clock duration-editor"
+                    role="group"
+                    aria-label="编辑记录用时"
+                  >
+                    <template v-for="{ field, label } in durationFields" :key="field">
+                      <span v-if="field === 'seconds'" aria-hidden="true">:</span>
+                      <input
+                        :id="'focus-record-' + field"
+                        class="duration-input"
+                        type="text"
+                        inputmode="numeric"
+                        :value="durationDraft[field]"
+                        :aria-label="label"
+                        :aria-invalid="!reviewRecord"
+                        :aria-describedby="reviewRecord ? undefined : 'focus-record-duration-error'"
+                        :style="{
+                          inlineSize:
+                            Math.min(
+                              field === 'minutes' ? 12 : 2,
+                              Math.max(2, durationDraft[field].length),
+                            ) + 'ch',
+                        }"
+                        @input="
+                          setReviewDuration({ [field]: ($event.target as HTMLInputElement).value })
+                        "
+                      />
+                    </template>
+                  </div>
+                  <button
+                    v-else-if="durationDraft && displayedDuration"
+                    ref="durationButton"
+                    class="duration-clock duration-readout"
+                    type="button"
+                    :aria-label="
+                      '修改记录用时，当前 ' +
+                      displayedDuration.minutes +
+                      ' 分 ' +
+                      displayedDuration.seconds +
+                      ' 秒'
+                    "
+                    :disabled="reviewLocked"
+                    @click="startDurationEdit"
+                  >
+                    <span>{{ displayedDuration.minutes }}:{{ displayedDuration.seconds }}</span>
+                    <Pencil
+                      v-if="!reviewLocked"
+                      class="duration-pencil"
+                      :size="16"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <strong v-else-if="reviewRecord" class="readonly-time">{{
+                    formatStudyTime(reviewRecord.elapsedMs)
+                  }}</strong>
+                </div>
+              </div>
+              <p
+                v-if="!reviewRecord"
+                id="focus-record-duration-error"
+                class="allocation-error"
+                role="alert"
+              >
+                请输入至少 1 秒的用时，分钟和秒须为整数，秒数为 0–59。
+              </p>
+            </div>
+            <div v-if="allocationDraft && active" class="allocation-pane">
+              <div class="allocation-list" role="group" aria-label="任务分配">
+                <template v-for="[key, group] in groups" :key="key">
+                  <div v-if="group.title" class="allocation-group">
+                    <strong>{{ group.title }}</strong>
+                    <span
+                      >{{ group.percent }}% ·
+                      {{ reviewRecord ? formatStudyTime(group.seconds * 1000) : '—' }}</span
+                    >
+                  </div>
+                  <div
+                    v-for="{ row, index } in group.entries"
+                    :key="row.task.id"
+                    class="allocation-row"
+                    :class="{ chosen: index === activeIndex }"
+                  >
+                    <div class="allocation-task">
+                      <button
+                        :id="'pick-' + row.task.id"
+                        type="button"
+                        class="task-pick"
+                        :aria-pressed="index === activeIndex"
+                        @click="selectTask(row.task.id)"
+                      >
+                        <span class="task-dot" :style="{ backgroundColor: row.color }"></span>
+                        <span>
+                          <span class="task-name">{{
+                            row.parentTask?.id === row.task.id ? '直接计时' : row.task.title
+                          }}</span>
+                          <span class="task-time muted">{{
+                            reviewRecord ? row.duration : '—'
+                          }}</span>
+                        </span>
+                      </button>
+                      <button
+                        v-if="added.has(row.task.id)"
+                        :id="'undo-' + row.task.id"
+                        type="button"
+                        class="added-task"
+                        :disabled="reviewLocked"
+                        :aria-label="'撤销补选「' + row.task.title + '」'"
+                        title="撤销补选"
+                        @click="undoSupplement(row.task.id)"
+                      >
+                        补选 <X :size="13" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <label
+                      class="share-input"
+                      :class="{ readonly: fixedShares.has(index) || !canAdjustShares }"
+                    >
+                      <input
+                        :id="'allocation-' + row.task.id"
+                        type="text"
+                        inputmode="numeric"
+                        :aria-label="'「' + row.task.title + '」的百分比'"
+                        :value="percentEdit?.id === row.task.id ? percentEdit.value : row.percent"
+                        :disabled="fixedShares.has(index) || !canAdjustShares"
+                        @focus="editPercent(row.task.id, $event)"
+                        @input="
+                          percentEdit = {
+                            id: row.task.id,
+                            value: ($event.target as HTMLInputElement).value,
+                          }
+                        "
+                        @blur="commitPercent"
+                        @keydown.enter="closePercent"
+                        @keydown.esc="closePercent"
+                      />%
+                    </label>
+                    <button
+                      :id="'lock-allocation-' + row.task.id"
+                      type="button"
+                      class="share-lock"
+                      :aria-pressed="fixedShares.has(index)"
+                      :aria-label="
+                        (fixedShares.has(index) ? '解锁' : '锁定') +
+                        '「' +
+                        row.task.title +
+                        '」的比例'
+                      "
+                      :title="fixedShares.has(index) ? '解锁比例' : '锁定比例'"
+                      :disabled="reviewLocked || (!fixedShares.has(index) && !canAdjustShares)"
+                      @click="toggleLock(index)"
+                    >
+                      <component
+                        :is="fixedShares.has(index) ? LockKeyhole : LockKeyholeOpen"
+                        :size="16"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </template>
+              </div>
+              <div class="share-editor">
+                <div class="share-heading">
+                  <label for="share-slider"
+                    ><span
+                      >{{
+                        active.parentTask && active.parentTask.id !== active.task.id
+                          ? active.parentTask.title + ' / '
+                          : ''
+                      }}{{ active.task.title }}</span
+                    >
+                    <strong>{{ active.percent }}%</strong></label
+                  >
+                  <button
+                    v-if="adjustable"
+                    type="button"
+                    class="share-all"
+                    @click="assignRemaining"
+                  >
+                    {{ remainingShare === 100 ? '全部分给此项' : '剩余全给此项' }}
+                  </button>
+                  <span v-else-if="!reviewLocked" class="muted">{{
+                    fixedShares.has(activeIndex)
+                      ? '已锁定'
+                      : adjustableShares === 1
+                        ? '自动补足'
+                        : '请先解锁'
+                  }}</span>
+                </div>
+                <input
+                  id="share-slider"
+                  type="range"
+                  min="0"
+                  :max="adjustable ? remainingShare : 100"
+                  step="1"
+                  :value="active.percent"
+                  :style="{ accentColor: active.color }"
+                  :disabled="!adjustable"
+                  :aria-valuetext="
+                    active.percent + '%' + (reviewRecord ? '，' + active.duration : '')
+                  "
+                  @pointerdown="finishSlider"
+                  @pointercancel="finishSlider"
+                  @input="changeSlider"
+                  @change="finishSlider"
+                  @blur="finishSlider"
+                  @keydown.enter.prevent="finishSlider"
+                />
+              </div>
+            </div>
           </div>
-          <p
-            v-if="!reviewRecord"
-            id="focus-record-duration-error"
-            class="allocation-error"
-            role="alert"
-          >
-            请输入至少 1 秒的用时，分钟和秒须为整数，秒数为 0–59。
+          <section v-if="candidates.length" v-show="expanded" class="supplement">
+            <ul id="supplement-list">
+              <li v-for="task in candidates" :key="task.id">
+                <span>{{ taskLabel(task) }}</span>
+                <NButton
+                  size="small"
+                  quaternary
+                  :disabled="reviewLocked"
+                  :aria-label="'添加「' + taskLabel(task) + '」'"
+                  @click="supplement(task)"
+                >
+                  <template #icon><Plus :size="14" aria-hidden="true" /></template>
+                  添加
+                </NButton>
+              </li>
+            </ul>
+          </section>
+          <p v-if="added.size && !remainingShare" class="allocation-help muted" role="status">
+            已锁定 100%，请先解锁部分任务，再分配时长。
           </p>
+          <div v-if="confirmingZero" class="zero-review" role="alert">
+            <span
+              >补选的「{{ emptyAdditions.map((row) => row.task.title).join('」、「') }}」仍为
+              0%，本轮不会计入这些任务的用时。</span
+            >
+            <div class="allocation-buttons">
+              <NButton id="adjust-zero" size="small" @click="adjustZero">返回调整</NButton>
+              <NButton size="small" :disabled="reviewLocked" @click="saveRecord(true)"
+                >继续保存</NButton
+              >
+            </div>
+          </div>
+          <p v-if="saveError" class="allocation-error" role="alert">{{ saveError }}</p>
         </div>
-        <template v-if="allocationDraft">
-          <p class="allocation-overview">
-            <span v-if="!durationDraft"
-              >本轮专注
-              <strong>{{
-                reviewRecord ? formatStudyTime(reviewRecord.elapsedMs) : '—'
-              }}</strong></span
-            >
-            <span>合计 {{ rows.reduce((total, row) => total + row.percent, 0) }}%</span>
-          </p>
-          <p id="allocation-help" class="allocation-help muted">
-            松开滑块后固定比例，点击锁图标可解锁。
-          </p>
-          <div v-for="(row, index) in rows" :key="row.task.id" class="allocation-row">
-            <div class="allocation-task">
-              <label :for="'allocation-' + row.task.id">{{ row.task.title }}</label>
-              <button
-                v-if="added.has(row.task.id)"
-                :id="'undo-' + row.task.id"
-                type="button"
-                class="added-task"
-                :disabled="reviewLocked"
-                :aria-label="'撤销补选「' + row.task.title + '」'"
-                title="撤销补选"
-                @click="undoSupplement(row.task.id)"
-              >
-                补选 <X :size="13" aria-hidden="true" />
-              </button>
-              <NButton
-                v-if="fixedShares.has(index)"
-                :id="'unlock-allocation-' + row.task.id"
-                size="small"
-                quaternary
-                circle
-                :aria-label="'解锁「' + row.task.title + '」的比例'"
-                title="比例已固定，点击解锁"
-                :disabled="reviewLocked"
-                @click="unlockSlider(row.task.id)"
-              >
-                <template #icon><LockKeyhole :size="16" aria-hidden="true" /></template>
-              </NButton>
-              <span v-else-if="adjustableShares === 1" class="allocation-remainder muted">
-                自动补足
-              </span>
-            </div>
-            <div class="allocation-values">
-              <output :for="'allocation-' + row.task.id">{{ row.percent }}%</output>
-              <span class="muted">{{ reviewRecord ? row.duration : '—' }}</span>
-            </div>
-            <input
-              :id="'allocation-' + row.task.id"
-              type="range"
-              min="0"
-              :max="fixedShares.has(index) || !canAdjustShares ? 100 : remainingShare"
-              step="1"
-              :value="row.percent"
-              :disabled="fixedShares.has(index) || !canAdjustShares"
-              :aria-valuetext="
-                row.percent +
-                (reviewRecord ? '，' + row.duration : '') +
-                (fixedShares.has(index) ? '，已固定' : '')
-              "
-              aria-describedby="allocation-help"
-              @pointerdown="startSlider(index, false)"
-              @pointercancel="finishSlider(index)"
-              @keydown="handleSliderKey(index, $event)"
-              @input="changeSlider(index, $event)"
-              @change="commitSliderChange(index, $event)"
-              @blur="finishSlider(index)"
-            />
-          </div>
-        </template>
-        <section v-if="candidates.length" class="supplement">
+        <div class="allocation-buttons allocation-actions">
           <button
+            v-if="candidates.length"
             id="supplement-toggle"
             type="button"
             class="supplement-toggle"
@@ -475,40 +668,8 @@ function adjustDuration(delta: number) {
             <component :is="expanded ? Minus : Plus" :size="16" aria-hidden="true" />
             补选子任务（{{ candidates.length }}）
           </button>
-          <ul v-show="expanded" id="supplement-list">
-            <li v-for="task in candidates" :key="task.id">
-              <span>{{ task.title }}</span>
-              <NButton
-                size="small"
-                quaternary
-                :disabled="reviewLocked"
-                :aria-label="'添加「' + task.title + '」'"
-                @click="supplement(task)"
-              >
-                <template #icon><Plus :size="14" aria-hidden="true" /></template>
-                添加
-              </NButton>
-            </li>
-          </ul>
-        </section>
-        <p v-if="added.size && !remainingShare" class="allocation-help muted" role="status">
-          已锁定 100%，请先解锁部分任务，再分配时长。
-        </p>
-        <div v-if="confirmingZero" class="zero-review" role="alert">
-          <span
-            >补选的「{{ emptyAdditions.map((row) => row.task.title).join('」、「') }}」仍为
-            0%，本轮不会计入这些任务的用时。</span
-          >
-          <div class="allocation-buttons">
-            <NButton id="adjust-zero" size="small" @click="adjustZero">返回调整</NButton>
-            <NButton size="small" :disabled="reviewLocked" @click="saveRecord(true)"
-              >继续保存</NButton
-            >
-          </div>
-        </div>
-        <p v-if="saveError" class="allocation-error" role="alert">{{ saveError }}</p>
-        <div class="allocation-buttons allocation-actions">
-          <div class="allocation-buttons">
+
+          <div class="allocation-buttons action-secondary">
             <NButton quaternary :disabled="saving" @click="updateReviewOpen(false)"> 稍后 </NButton>
             <NButton v-if="allocationDraft" :disabled="!canAdjustShares" @click="averageRemaining">
               {{ fixedShares.size ? '均分剩余' : '平均分配' }}
@@ -537,8 +698,10 @@ function adjustDuration(delta: number) {
   gap: 8px;
 }
 .allocation-modal {
-  width: min(520px, calc(100vw - 32px));
+  width: min(720px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   box-sizing: border-box;
   padding: clamp(16px, 3vw, 24px);
@@ -558,7 +721,7 @@ function adjustDuration(delta: number) {
   margin-bottom: 12px;
 }
 .allocation-header h2 {
-  margin: 0;
+  margin: 0 auto 0 0;
   font-size: 18px;
   font-weight: 600;
 }
@@ -566,10 +729,22 @@ function adjustDuration(delta: number) {
   outline: none;
 }
 .allocation-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.allocation-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 3px;
+  margin: -3px;
   display: grid;
+  flex: 0 1 auto;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
-.record-duration {
+.single-record-modal .record-duration {
   display: grid;
   justify-items: center;
   gap: 12px;
@@ -640,89 +815,293 @@ function adjustDuration(delta: number) {
 .duration-input:focus-visible {
   background: var(--surface-2);
 }
-.duration-adjustments {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
+.single-record-modal .duration-dial,
+.single-record-modal .duration-center {
+  width: 100%;
 }
-.duration-step {
-  min-width: 60px;
-  min-height: 36px;
-  padding-inline: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  white-space: nowrap;
+.duration-dial,
+.duration-center {
+  display: grid;
+  place-items: center;
+  min-width: 0;
 }
-.duration-step:hover:not(:disabled) {
-  background: var(--surface-3);
+.duration-dial > * {
+  grid-area: 1/1;
 }
-.duration-step:disabled {
-  border-color: var(--line);
-  background: transparent;
-  color: var(--disabled);
-  cursor: default;
+.duration-center {
+  gap: 2px;
+  z-index: 1;
 }
-.allocation-overview {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0;
-  color: var(--muted);
+.allocation-layout {
+  display: grid;
+  grid-template-columns: minmax(248px, 42%) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 28px);
+  margin-block: 6px;
+  align-items: center;
+}
+.allocation-layout .record-duration {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.allocation-layout .duration-dial {
+  width: min(100%, 260px);
+}
+.allocation-layout .duration-center {
+  width: 58%;
+  container-type: inline-size;
+}
+.allocation-layout .duration-clock {
+  width: 100%;
+  min-height: 0;
+  padding: 3px 0 18px;
+  font-size: min(22cqi, 34px);
+}
+.allocation-layout .duration-medium .duration-clock {
+  font-size: 18cqi;
+}
+.allocation-layout .duration-long .duration-clock {
+  font-size: 10cqi;
+}
+.allocation-layout .duration-editor {
+  padding-bottom: 3px;
+}
+.allocation-layout .duration-pencil {
+  inset-inline-end: calc(50% - 8px);
+  bottom: 2px;
+}
+.duration-caption,
+.allocation-overview,
+.allocation-help,
+.share-heading {
+  font-size: 13px;
+}
+.readonly-time {
+  font-size: 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.allocation-pane {
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
-.allocation-overview strong,
-.allocation-values output {
+.allocation-list {
+  max-height: min(40dvh, 320px);
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.allocation-group {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 6px 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
   color: var(--heading);
 }
-.allocation-help {
-  margin: 0;
-  font-size: 13px;
+.allocation-group:not(:first-child) {
+  border-top: 1px solid var(--line);
+}
+.allocation-group span {
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
 }
 .allocation-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
   align-items: center;
-  gap: 4px 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 5px 3px 5px 12px;
 }
-.allocation-row label,
-.allocation-values output {
-  font-weight: 600;
+.allocation-row.chosen,
+.allocation-row:hover {
+  background: var(--surface-2);
 }
 .allocation-task {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0 8px;
-  min-height: 28px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
-.allocation-remainder {
-  margin-inline-start: 4px;
-  font-size: 12px;
-}
-.allocation-values {
+.task-pick,
+.share-all,
+.share-lock {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--heading);
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  border-radius: var(--radius);
 }
-.allocation-row input {
-  grid-column: 1 / -1;
+.task-pick {
+  flex: 1;
+  min-width: min(100%, 92px);
+  min-height: 48px;
+  overflow-wrap: anywhere;
+}
+.task-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.task-name {
+  font-weight: 600;
+}
+.task-time {
+  font-size: 13px;
+  display: block;
+  margin-top: 3px;
+}
+.share-input {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 0;
+  border-radius: var(--radius);
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+}
+.share-input:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.share-input.readonly {
+  background: transparent;
+  border-color: transparent;
+}
+.share-input input {
+  border: 0;
+  outline: none;
+  width: 42px;
+  padding: 8px 2px;
+  text-align: right;
+  font: inherit;
+  background: none;
+  color: inherit;
+}
+.share-lock {
+  width: 36px;
+  height: 40px;
+  justify-content: center;
+  color: var(--muted);
+}
+.share-lock[aria-pressed='true'] {
+  color: var(--heading);
+}
+.share-lock:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.share-lock:disabled {
+  color: var(--disabled);
+  cursor: default;
+}
+.share-editor {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding: 10px 6px 0;
+}
+.share-heading,
+.share-heading label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.share-heading {
+  justify-content: space-between;
+}
+.share-heading label {
+  min-width: 0;
+}
+.share-heading label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.share-heading > :last-child {
+  flex: none;
+}
+.share-all {
+  min-height: 32px;
+  font-weight: 500;
+}
+.share-all:hover {
+  text-decoration: underline;
+}
+#share-slider {
   width: 100%;
-  height: 32px;
+  height: 30px;
   margin: 0;
-  accent-color: var(--primary);
+  display: block;
   cursor: pointer;
   touch-action: pan-y;
 }
-.allocation-row input:disabled {
+#share-slider:disabled {
   cursor: default;
+}
+.allocation-help {
+  margin: 0;
+}
+@media (max-width: 639px) {
+  .allocation-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
+    gap: 12px;
+  }
+  .allocation-layout .duration-dial {
+    width: 200px;
+    max-width: 100%;
+  }
+  .allocation-list {
+    max-height: min(35dvh, 280px);
+  }
+  @media (max-height: 700px) {
+    .allocation-list {
+      max-height: none;
+    }
+  }
+  .allocation-row {
+    padding-left: 6px;
+    gap: 3px;
+  }
+  .share-input input {
+    font-size: 16px;
+  }
+  .allocation-actions .supplement-toggle {
+    flex-basis: 100%;
+  }
+  .allocation-actions .supplement-toggle + .action-secondary {
+    margin-left: auto;
+  }
+  .allocation-modal .allocation-actions {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+  .allocation-layout .duration-editor {
+    padding-block: 3px;
+  }
+}
+@media (pointer: coarse) {
+  .share-lock,
+  .share-all,
+  .task-pick,
+  #share-slider {
+    min-height: 44px;
+  }
+  .share-lock {
+    width: 44px;
+  }
 }
 .supplement-toggle,
 .added-task {
@@ -785,8 +1164,25 @@ function adjustDuration(delta: number) {
   overflow-wrap: anywhere;
 }
 .allocation-actions {
-  justify-content: space-between;
+  flex-shrink: 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding: 15px 0 0;
 }
+.allocation-actions .action-secondary {
+  margin-right: auto;
+}
+.allocation-actions .supplement-toggle {
+  margin-right: auto;
+}
+.allocation-actions .supplement-toggle + .action-secondary {
+  margin-right: 0;
+}
+.supplement ul {
+  max-height: 160px;
+  overflow-y: auto;
+}
+
 .allocation-error {
   margin: 0;
   color: var(--danger);

@@ -37,6 +37,8 @@ const {
   locked,
   roundTasks,
   roundParent,
+  roundParents,
+  configureSelection,
   running,
   time,
   progress,
@@ -94,11 +96,72 @@ const missingTask = computed(() => !!session.value.selectedTaskId && !currentTas
 const noParticipants = computed(
   () => availableChildren.value.length > 0 && !participants.value.length,
 );
-const startBlocked = computed(() => missingTask.value || noParticipants.value);
+const multi = computed(() => session.value.selectionMode === 'multi');
+const parentIds = computed(() => session.value.selectedParentIds ?? []);
+const multiExcluded = computed(() => new Set(session.value.multiExcludedSubtaskIds));
+const groups = computed(() =>
+  parentIds.value.flatMap((id) => {
+    const task = tasksById.value.get(id);
+    if (!task || task.parentId || task.completedAt !== null) return [];
+    const children = (childrenByParent.value.get(id) ?? []).filter(
+      (child) => child.completedAt === null,
+    );
+    const selected = children.filter((child) => !multiExcluded.value.has(child.id));
+    return [{ parentTask: { id, title: task.title }, children, selected }];
+  }),
+);
+const multiItems = computed(() =>
+  groups.value.flatMap(({ parentTask, children, selected }) =>
+    (children.length ? selected : [parentTask]).map(({ id, title }) => ({ id, title, parentTask })),
+  ),
+);
+const multiWarning = computed(() => {
+  if (props.tasksUnavailable) return '任务暂时不可用，请稍后重试。';
+  if (parentIds.value.length !== groups.value.length)
+    return '部分父任务已完成或已删除，请重新选择。';
+  if (groups.value.length < 2) return '请选择至少两个父任务。';
+  if (groups.value.some((group) => group.children.length && !group.selected.length))
+    return '每个有子任务的分组至少勾选一项。';
+  if (multiItems.value.length > 1000) return '本轮最多选择 1000 项。';
+  return '';
+});
+const startBlocked = computed(() =>
+  multi.value ? !!multiWarning.value : missingTask.value || noParticipants.value,
+);
+const summaryGroups = computed(() =>
+  [...roundParents.value.values()].map((parent) => ({
+    ...parent,
+    children: roundTasks.value.filter(
+      (item) => item.parentTask?.id === parent.id && item.id !== parent.id,
+    ),
+  })),
+);
+function changeParents(ids: string[]) {
+  const valid = ids.filter((id) => {
+    const task = tasksById.value.get(id);
+    return task && !task.parentId && task.completedAt === null;
+  });
+  const previous = new Set(parentIds.value);
+  const retained = new Set(valid.filter((id) => previous.has(id)));
+  configureSelection({
+    selectedParentIds: valid,
+    multiExcludedSubtaskIds: [...multiExcluded.value].filter((id) =>
+      retained.has(tasksById.value.get(id)?.parentId ?? ''),
+    ),
+  });
+}
+function setChecked(children: FocusTask[], checked: boolean) {
+  const next = new Set(multiExcluded.value);
+  for (const child of children) {
+    if (checked) next.delete(child.id);
+    else next.add(child.id);
+  }
+  configureSelection({ multiExcludedSubtaskIds: [...next] });
+}
 watch(
-  [() => session.value.selectedTaskId, tasksById, locked, () => props.tasksUnavailable],
+  [() => session.value.selectedTaskId, tasksById, locked, () => props.tasksUnavailable, multi],
   ([id, tasks, roundLocked, unavailable]) => {
-    if (!id || roundLocked || unavailable) return;
+    if (multi.value || !id || roundLocked || unavailable) return;
     const task = tasks.get(id);
     if (!task) return;
     if (task.completedAt !== null) {
@@ -154,6 +217,7 @@ function toggleRound() {
     return;
   }
   if (!canStart.value) return;
+  if (multi.value) return toggle(undefined, multiItems.value);
   const task = currentTask.value;
   const hasSelection = availableChildren.value.length > 0;
   toggle(task, hasSelection ? participants.value : undefined, hasSelection ? task : undefined);
@@ -237,7 +301,19 @@ function restoreActionFocus() {
       <p v-if="!validDuration && !locked" class="focus-status" role="status">请输入正整数分钟。</p>
     </div>
 
-    <div v-if="locked" class="focus-task-summary" role="group" aria-labelledby="round-task-label">
+    <div v-if="locked && multi" class="focus-task-summary" role="group" aria-label="本轮任务">
+      <div class="focus-task-summary-heading">本轮任务 · {{ summaryGroups.length }} 个父任务</div>
+      <div v-for="group in summaryGroups" :key="group.id" class="focus-task-summary-heading">
+        <strong>{{ group.title }}</strong>
+        <span>{{ group.children.map((child) => child.title).join(' · ') || '直接计时' }}</span>
+      </div>
+    </div>
+    <div
+      v-else-if="locked"
+      class="focus-task-summary"
+      role="group"
+      aria-labelledby="round-task-label"
+    >
       <div class="focus-task-summary-heading">
         <span id="round-task-label">本轮任务</span>
         <strong v-if="roundSummary.title">{{ roundSummary.title }}</strong>
@@ -252,37 +328,123 @@ function restoreActionFocus() {
       </ul>
     </div>
     <div v-else class="focus-task-settings">
-      <div class="focus-task-entry">
-        <span id="focus-task-label">任务</span>
-        <NSelect
-          id="focus-task"
-          class="focus-task-picker"
-          :value="currentTask?.id ?? (missingTask ? null : '')"
-          :options="taskOptions"
-          :disabled="controlsBlocked"
-          :theme-overrides="taskSelectTheme"
-          placement="top-start"
-          aria-labelledby="focus-task-label"
-          @update:value="selectTask($event)"
-        />
-      </div>
-      <fieldset v-if="availableChildren.length" class="focus-subtasks">
-        <legend>本轮子任务 · 已选 {{ participants.length }} 项</legend>
-        <div class="focus-subtask-options">
-          <label v-for="child in availableChildren" :key="child.id">
-            <input
-              type="checkbox"
-              :checked="!excluded.has(child.id)"
-              :disabled="controlsBlocked"
-              @change="toggleSubtask(child.id)"
-            />
-            <span>{{ child.title }}</span>
-          </label>
+      <div class="task-mode-row">
+        <div class="focus-modes task-modes" role="group" aria-label="任务模式">
+          <button
+            type="button"
+            :aria-pressed="!multi"
+            :disabled="controlsBlocked"
+            @click="multi && configureSelection({ selectionMode: 'single' })"
+          >
+            单任务
+          </button>
+          <button
+            type="button"
+            :aria-pressed="multi"
+            :disabled="controlsBlocked"
+            @click="!multi && configureSelection({ selectionMode: 'multi' })"
+          >
+            多任务
+          </button>
         </div>
-      </fieldset>
-      <p v-if="startBlocked" class="focus-task-warning" role="status">
-        {{ missingTask ? '请选择可用的任务或自由专注。' : '请至少选择一项子任务。' }}
-      </p>
+        <span v-if="multi && groups.length"
+          >{{ groups.length }} 个父任务 · 已选 {{ multiItems.length }} 项</span
+        >
+      </div>
+      <template v-if="multi">
+        <div class="focus-task-entry">
+          <span id="focus-task-label">父任务</span>
+          <NSelect
+            id="focus-task"
+            class="focus-task-picker"
+            multiple
+            filterable
+            clearable
+            :value="parentIds"
+            :options="taskOptions.slice(1)"
+            :disabled="controlsBlocked || tasksUnavailable"
+            placeholder="搜索或选择多个父任务"
+            :theme-overrides="taskSelectTheme"
+            placement="top-start"
+            aria-labelledby="focus-task-label"
+            @update:value="changeParents($event ?? [])"
+          />
+        </div>
+        <details v-for="group in groups" :key="group.parentTask.id" class="task-group" open>
+          <summary>
+            <strong>{{ group.parentTask.title }}</strong>
+            <span v-if="group.children.length"
+              >已选 {{ group.selected.length }}/{{ group.children.length }}</span
+            >
+            <span v-else>直接计时</span>
+          </summary>
+          <div
+            v-if="group.children.length"
+            class="focus-subtask-options"
+            role="group"
+            :aria-label="group.parentTask.title"
+          >
+            <label v-if="group.children.length > 1" class="group-toggle">
+              <input
+                type="checkbox"
+                :aria-label="'全选' + group.parentTask.title"
+                :checked="group.selected.length === group.children.length"
+                :indeterminate="
+                  !!group.selected.length && group.selected.length !== group.children.length
+                "
+                :disabled="controlsBlocked"
+                @change="
+                  setChecked(group.children, group.selected.length !== group.children.length)
+                "
+              />
+              全选
+            </label>
+            <label v-for="child in group.children" :key="child.id">
+              <input
+                type="checkbox"
+                :checked="!multiExcluded.has(child.id)"
+                :disabled="controlsBlocked"
+                @change="setChecked([child], multiExcluded.has(child.id))"
+              />
+              <span>{{ child.title }}</span>
+            </label>
+          </div>
+        </details>
+        <p v-if="multiWarning" class="focus-task-warning" role="status">{{ multiWarning }}</p>
+      </template>
+      <template v-else>
+        <div class="focus-task-entry">
+          <span id="focus-task-label">任务</span>
+          <NSelect
+            id="focus-task"
+            class="focus-task-picker"
+            :value="currentTask?.id ?? (missingTask ? null : '')"
+            :options="taskOptions"
+            :disabled="controlsBlocked"
+            :theme-overrides="taskSelectTheme"
+            placement="top-start"
+            aria-labelledby="focus-task-label"
+            @update:value="selectTask($event)"
+          />
+        </div>
+        <fieldset v-if="availableChildren.length" class="focus-subtasks">
+          <legend>本轮子任务 · 已选 {{ participants.length }} 项</legend>
+          <div class="focus-subtask-options">
+            <label v-for="child in availableChildren" :key="child.id">
+              <input
+                type="checkbox"
+                :checked="!excluded.has(child.id)"
+                :disabled="controlsBlocked"
+                @change="toggleSubtask(child.id)"
+              />
+              <span>{{ child.title }}</span>
+            </label>
+          </div>
+        </fieldset>
+        <p v-if="startBlocked" class="focus-task-warning" role="status">
+          {{ missingTask ? '请选择可用的任务或自由专注。' : '请至少选择一项子任务。' }}
+        </p>
+      </template>
     </div>
 
     <p v-if="cloud && accountStatus === 'loading'" class="focus-status" role="status">
@@ -372,7 +534,7 @@ function restoreActionFocus() {
   </section>
   <FocusRecordDialog
     :timer="timer"
-    :siblings="!tasksUnavailable && roundParent ? (childrenByParent.get(roundParent.id) ?? []) : []"
+    :siblings="tasksUnavailable ? [] : tasks"
     @closed="restoreActionFocus"
   />
 </template>
@@ -399,6 +561,44 @@ function restoreActionFocus() {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
+}
+.task-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-mode-row .task-modes {
+  background: var(--line);
+}
+.task-mode-row .task-modes button {
+  min-height: 28px;
+  font-size: 13px;
+}
+.task-group {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  min-width: 0;
+}
+.task-group summary {
+  cursor: pointer;
+  padding: 8px 0 4px;
+  overflow-wrap: anywhere;
+}
+.task-group summary span {
+  float: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-group .group-toggle {
+  border-color: transparent;
+  background: transparent;
+}
+.focus-task-settings {
+  grid-template-columns: minmax(0, 1fr);
 }
 .focus-task-warning {
   margin: 0;

@@ -20,7 +20,7 @@ import {
   type FocusTask,
 } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
-import { allocationRows, wholeSecondShares } from './focusAllocation';
+import { summarizeTaskFocus } from './focusTaskStats';
 
 const {
   tasks,
@@ -35,7 +35,7 @@ const {
 const {
   session,
   roundTasks,
-  roundParent,
+  roundParents,
   running,
   currentElapsed,
   records,
@@ -76,34 +76,21 @@ const sections = computed(() => [
     : []),
 ]);
 const elapsedByTask = computed(() => {
+  // Use the same rounding and historical parent attribution as the statistics page.
+  const groups = summarizeTaskFocus(records.value, { start: 0, end: Infinity }, tasks.value);
   const totals = new Map<string, number>();
-  let unassignedMs = 0;
-  const rollups = new Map<string, number>();
-  for (const record of records.value) {
-    if (record.parentTask) {
-      const { id, elapsedMs = record.elapsedMs } = record.parentTask;
-      if (Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= record.elapsedMs)
-        rollups.set(id, (rollups.get(id) ?? 0) + elapsedMs);
-    }
-    if (record.allocations) {
-      for (const row of allocationRows(record)) {
-        totals.set(row.task.id, (totals.get(row.task.id) ?? 0) + row.elapsedMs);
-      }
-    } else if (record.task?.id) {
-      const { id } = record.task;
-      totals.set(id, (totals.get(id) ?? 0) + record.elapsedMs);
-    } else {
-      unassignedMs += record.elapsedMs;
+  for (const group of groups) {
+    for (const { key, seconds } of [group, ...group.children]) {
+      if (!key.startsWith('task:')) continue;
+      const id = key.slice('task:'.length);
+      totals.set(id, (totals.get(id) ?? 0) + seconds * 1000);
     }
   }
-  const amounts = wholeSecondShares([...totals.values(), unassignedMs]);
-  const rounded = new Map([...totals.keys()].map((id, index) => [id, amounts[index] * 1000]));
-  for (const [id, elapsedMs] of rollups) rounded.set(id, (totals.get(id) ?? 0) + elapsedMs);
-  return rounded;
+  return totals;
 });
 const roundTaskIds = computed(() => {
   const ids = new Set(roundTasks.value.map(({ id }) => id));
-  if (roundParent.value) ids.add(roundParent.value.id);
+  for (const id of roundParents.value.keys()) ids.add(id);
   return ids;
 });
 const roundSeconds = computed(() => Math.floor(currentElapsed.value / 1000));
@@ -268,7 +255,8 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
       saving.value = true;
       try {
         if (!(await removeTask(task.id))) message.info('这项任务已不存在。');
-        if (session.value.selectedTaskId === task.id) selectTask('');
+        if (session.value.selectionMode !== 'multi' && session.value.selectedTaskId === task.id)
+          selectTask('');
         return true;
       } catch {
         message.error('删除任务失败，请重试。');

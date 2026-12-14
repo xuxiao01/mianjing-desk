@@ -35,7 +35,9 @@ export function allocationRows(record: FocusRecord) {
     allocations.map(({ percent }) => percent),
   );
   const displaySeconds = wholeSecondShares(portions);
-  return allocations.map(({ id, title, percent }, index) => ({
+  return allocations.map(({ id, title, percent, parentTask }, index) => ({
+    ...(parentTask && { parentTask }),
+    displaySeconds: displaySeconds[index],
     task: { id, title },
     percent,
     elapsedMs: portions[index],

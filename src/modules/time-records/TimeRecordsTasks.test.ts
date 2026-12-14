@@ -566,3 +566,41 @@ it('修改时发现另一个标签页已删除任务，不会重建它', async (
   expect(page.text()).toContain('暂无待办任务');
   expect(document.body.textContent).toContain('这项任务已不存在。');
 });
+
+it('跨组的父任务与子任务共用余秒，直接计时的父任务不重复累加', async () => {
+  const now = Date.now();
+  const project = { id: 'project', title: '项目' };
+  const child = { id: 'child', title: '开发' };
+  const direct = { id: 'direct', title: '阅读' };
+  for (const [index, task] of [project, child, direct].entries()) {
+    localStorage.setItem(
+      focusTaskPrefix + task.id,
+      JSON.stringify({
+        ...task,
+        parentId: task === child ? project.id : null,
+        createdAt: now - index,
+        completedAt: null,
+      }),
+    );
+  }
+  saveFocusRecord({
+    id: 'multi',
+    mode: 'count-up',
+    openedAt: now - 3000,
+    endedAt: now,
+    elapsedMs: 3000,
+    status: 'completed',
+    reward: tomatoFor(3000),
+    allocations: [
+      { ...child, parentTask: project, percent: 50 },
+      { ...direct, parentTask: direct, percent: 50 },
+    ],
+  });
+  await openPage('/time-records/tasks');
+  await page.get('[aria-label="展开 项目的子任务"]').trigger('click');
+  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
+    '2 秒',
+    '2 秒',
+    '1 秒',
+  ]);
+});

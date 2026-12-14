@@ -22,7 +22,14 @@ export interface FocusTaskSnapshot {
   title: string;
 }
 
-export type FocusAllocation = FocusTaskSnapshot & { percent: number };
+export interface FocusSelection {
+  selectionMode?: 'single' | 'multi';
+  selectedParentIds?: string[];
+  multiExcludedSubtaskIds?: string[];
+}
+
+export type FocusItem = FocusTaskSnapshot & { parentTask?: FocusTaskSnapshot };
+export type FocusAllocation = FocusItem & { percent: number };
 export interface FocusAllocationDraft {
   open: boolean;
   fixedTaskIds: string[];
@@ -54,11 +61,11 @@ export interface FocusRound {
   elapsedMs: number;
   runningSince: number | null;
   task?: FocusTaskSnapshot;
-  tasks?: FocusTaskSnapshot[];
+  tasks?: FocusItem[];
   parentTask?: FocusTaskSnapshot;
 }
 
-export interface FocusSession {
+export interface FocusSession extends FocusSelection {
   mode: FocusMode;
   minutes: number;
   round: FocusRound | null;

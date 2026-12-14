@@ -24,6 +24,8 @@ import {
   tomatoFor,
   type FocusDurationDraft,
   type FocusMode,
+  type FocusItem,
+  type FocusSelection,
   type FocusRecord,
   type FocusRound,
   type FocusSession,
@@ -37,6 +39,7 @@ import {
   readFocusRecord,
   readFocusRecords,
   readFocusSession,
+  rememberSelection,
   storeAccountReview,
   restoreAccountReview,
   saveFocusRecord,
@@ -94,6 +97,9 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
   session.value = {
     mode: snapshot.mode,
     minutes: snapshot.minutes,
+    selectionMode: snapshot.selectionMode,
+    selectedParentIds: snapshot.selectedParentIds,
+    multiExcludedSubtaskIds: snapshot.multiExcludedSubtaskIds,
     selectedTaskId: snapshot.selectedTaskId ?? undefined,
     excludedSubtaskIds: snapshot.excludedSubtaskIds,
     round: snapshot.round,
@@ -179,13 +185,21 @@ const roundTask = computed<FocusTaskSnapshot | undefined>(() => {
   const task = session.value.round?.task ?? session.value.pending?.task;
   return task?.id ? { id: task.id, title: task.title } : undefined;
 });
-const roundTasks = computed(() => {
+const roundTasks = computed<FocusItem[]>(() => {
   const { round, pending } = session.value;
   return round?.tasks ?? pending?.allocations ?? (roundTask.value ? [roundTask.value] : []);
 });
 const roundParent = computed(
   () => session.value.round?.parentTask ?? session.value.pending?.parentTask,
 );
+const roundParents = computed(() => {
+  const parents = new Map<string, FocusTaskSnapshot>();
+  if (roundParent.value) parents.set(roundParent.value.id, roundParent.value);
+  for (const { parentTask } of roundTasks.value) {
+    if (parentTask) parents.set(parentTask.id, parentTask);
+  }
+  return parents;
+});
 const allocations = computed(() => session.value.pending?.allocations ?? []);
 const allocationDraft = computed(() => session.value.allocationDraft);
 const durationDraft = computed(() => session.value.durationDraft);
@@ -295,7 +309,9 @@ async function retrySave() {
         action: 'save',
         roundId: record.id,
         elapsedMs: record.elapsedMs,
-        shares: record.allocations?.map(({ percent }) => percent),
+        ...(record.allocations?.[0]?.parentTask
+          ? { taskShares: record.allocations.map(({ id, percent }) => ({ id, percent })) }
+          : { shares: record.allocations?.map(({ percent }) => percent) }),
         ...(additions?.length && { additionalTaskIds: additions }),
       });
       if (!completed && identity.value === account && session.value.pending?.id === record.id) {
@@ -313,7 +329,9 @@ async function retrySave() {
       if (
         additions?.some((id) => {
           const task = readTask(id);
-          return !task || task.completedAt !== null || task.parentId !== record.parentTask?.id;
+          const parent =
+            record.parentTask ?? record.allocations?.find((row) => row.id === id)?.parentTask;
+          return !task || !parent || task.completedAt !== null || task.parentId !== parent.id;
         })
       ) {
         saveError.value = '补选的子任务已不可用，请撤销后重新选择';
@@ -351,9 +369,10 @@ function setReviewDuration(values: Partial<Pick<FocusDurationDraft, 'minutes' | 
 function addReviewTask(task: FocusTask) {
   const pending = session.value.pending;
   if (
-    !pending?.parentTask ||
+    !pending ||
     reviewLocked.value ||
-    task.parentId !== pending.parentTask.id ||
+    !task.parentId ||
+    !roundParents.value.has(task.parentId) ||
     task.completedAt !== null ||
     roundTasks.value.some(({ id }) => id === task.id)
   )
@@ -369,7 +388,15 @@ function addReviewTask(task: FocusTask) {
   updateSession({
     pending: {
       ...rest,
-      allocations: [...original, { id: task.id, title: task.title, percent: 0 }],
+      allocations: [
+        ...original,
+        {
+          id: task.id,
+          title: task.title,
+          percent: 0,
+          ...(!pending.parentTask && { parentTask: roundParents.value.get(task.parentId) }),
+        },
+      ],
     },
     allocationDraft: {
       open: true,
@@ -616,6 +643,14 @@ function setMinutes(minutes: number) {
   updateSession({ minutes });
 }
 
+function configureSelection(change: FocusSelection) {
+  if (locked.value || controlsBlocked.value) return;
+  if (cloud.value) return void accountAction({ action: 'configure', ...change });
+  updateSession(change);
+  const { selectionMode, selectedParentIds, multiExcludedSubtaskIds } = session.value;
+  rememberSelection({ selectionMode, selectedParentIds, multiExcludedSubtaskIds });
+}
+
 function selectTask(id: string, excludedSubtaskIds?: string[]) {
   if (locked.value || id === (session.value.selectedTaskId ?? '')) return;
   if (cloud.value)
@@ -633,11 +668,7 @@ function excludeSubtasks(excludedSubtaskIds: string[]) {
   updateSession({ excludedSubtaskIds });
 }
 
-function toggle(
-  task?: FocusTaskSnapshot,
-  selected?: FocusTaskSnapshot[],
-  parentTask?: FocusTaskSnapshot,
-) {
+function toggle(task?: FocusItem, selected?: FocusItem[], parentTask?: FocusTaskSnapshot) {
   if (personalScope.value === null) return;
   if (cloud.value) {
     const round = session.value.round;
@@ -653,7 +684,10 @@ function toggle(
     if (locked.value) return;
     const participants = [
       ...new Map(
-        (selected ?? (task ? [task] : [])).map(({ id, title }) => [id, { id, title }]),
+        (selected ?? (task ? [task] : [])).map(({ id, title, parentTask }) => [
+          id,
+          { id, title, ...(parentTask && { parentTask }) },
+        ]),
       ).values(),
     ];
     if (selected && !participants.length) return;
@@ -740,6 +774,8 @@ export function useFocusTimer() {
     roundTask,
     roundTasks,
     roundParent,
+    roundParents,
+    configureSelection,
     currentElapsed,
     time,
     progress,
