@@ -5,6 +5,7 @@ import { h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import FocusStatsPage from './FocusStatsPage.vue';
 import { minuteMs, tomatoFor, type FocusRecord } from './focusModel';
+import { focusStatsPreferenceKey } from './focusStatsPreference';
 import {
   deleteFocusRecord,
   focusRecordPrefix,
@@ -158,11 +159,49 @@ it('快捷周期同步更新趋势和任务，顶部本周概览独立', async (
   expect(weekly.text()).toBe(weeklyText);
 });
 
-it('同一个日历可应用单日或倒序跨月范围，重新打开回显选中日期', async () => {
+it('跨午夜的记录在趋势、番茄和任务统计中只计入开始日', async () => {
+  seed('midnight', new Date(2026, 11, 5, 0, 10).getTime(), 35 * minuteMs, {
+    task: { id: 'review', title: '复习算法' },
+  });
+  await openStats();
+  await click('今日');
+  expect(page.get('.period-totals').text()).toContain('0 分钟');
+  expect(page.get('.period-totals').text()).toContain('0 枚');
+  expect(page.text()).toContain('这段时间暂无任务专注记录');
+
+  const calendar = await openCalendar();
+  calendarDay(calendar, new Date(2026, 11, 4)).click();
+  await nextTick();
+  await calendarAction(calendar, '应用');
+  expect(page.get('.period-date-trigger').text()).toBe('12月4日');
+  expect(page.get('.period-totals').text()).toContain('35 分钟');
+  expect(page.get('.period-totals').text()).toContain('1 枚');
+  expect(page.get('.trend-details tbody tr').text()).toContain('35 分钟');
+  expect(page.get('.task-stats-list').text()).toContain('复习算法');
+  expect(page.get('.task-stats-time').text()).toBe('35 分钟');
+});
+
+it('重新进入会恢复快捷周期并按当天重新计算日期', async () => {
+  await openStats();
+  await click('今日');
+  expect(page.get('.period-date-range').text()).toBe('2026/12/05');
+
+  page.unmount();
+  vi.setSystemTime(new Date(2026, 11, 6, 12));
+  await openStats();
+  expect(page.get('[aria-label="快捷周期"] [aria-pressed="true"]').text()).toBe('今日');
+  expect(page.get('.period-date-range').text()).toBe('2026/12/06');
+});
+
+it('同一个日历可应用单日或倒序跨月范围，重新进入后保留已应用范围', async () => {
   const november = new Date(2026, 10, 30);
   const december = new Date(2026, 11, 2);
-  seed('nov', november.getTime(), 35 * minuteMs, { task: { id: 'review', title: '复习算法' } });
-  seed('dec', december.getTime(), 25 * minuteMs, { task: { id: 'notes', title: '整理笔记' } });
+  seed('nov', november.getTime() + 35 * minuteMs, 35 * minuteMs, {
+    task: { id: 'review', title: '复习算法' },
+  });
+  seed('dec', december.getTime() + 25 * minuteMs, 25 * minuteMs, {
+    task: { id: 'notes', title: '整理笔记' },
+  });
   seed('today', now.getTime(), 50 * minuteMs, { task: { id: 'read', title: '读书' } });
   await openStats();
   const trigger = page.get('.period-date-trigger');
@@ -194,13 +233,34 @@ it('同一个日历可应用单日或倒序跨月范围，重新打开回显选�
   expect(page.find('.period-date-range').exists()).toBe(false);
   expect(taskStats.text()).toContain('复习算法');
   expect(taskStats.text()).not.toContain('读书');
+
+  calendar = await openCalendar();
+  calendarDay(calendar, november).click();
+  await nextTick();
+  await calendarAction(calendar, '取消');
+
+  page.unmount();
+  await openStats();
+  const restoredTrigger = page.get('.period-date-trigger');
+  expect(restoredTrigger.text()).toBe('11月30日 – 12月2日');
+  expect(page.get('.period-totals').text()).toContain('1 小时');
   await click('本周');
-  expect(trigger.text()).toBe('选日期');
+  expect(restoredTrigger.text()).toBe('选日期');
 
   await openCalendar();
-  (trigger.element as HTMLButtonElement).focus();
-  await trigger.trigger('click');
-  expect(trigger.attributes('aria-expanded')).toBe('false');
+  (restoredTrigger.element as HTMLButtonElement).focus();
+  await restoredTrigger.trigger('click');
+  expect(restoredTrigger.attributes('aria-expanded')).toBe('false');
+});
+
+it.each([
+  '{bad json',
+  '{"period":"date","dates":["2026-11-31","2026-12-02"]}',
+  '{"period":"date","dates":["2026-12-02","2026-12-06"]}',
+])('保存的时段无效时回到本周（%s）', async (saved) => {
+  localStorage.setItem(focusStatsPreferenceKey, saved);
+  await openStats();
+  expect(page.get('[aria-label="快捷周期"] [aria-pressed="true"]').text()).toBe('本周');
 });
 
 it('禁用未来日期，取消、Esc 和点击外部都不应用日历草稿', async () => {

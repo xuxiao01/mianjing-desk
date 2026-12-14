@@ -84,6 +84,27 @@ it('取消保留记录，删除失败可重试，确认后更新今日统计和�
   expect(today.text()).toContain('普通番茄0 枚');
 });
 
+it('昨日开始、今日才结束的专注不计入今日时长和番茄', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 13, 10));
+  saveFocusRecord({
+    id: 'ended-next-day',
+    mode: 'count-up',
+    openedAt: new Date(2026, 11, 12, 20, 0, 40).getTime(),
+    endedAt: Date.now(),
+    elapsedMs: 45 * minuteMs + 44_000,
+    status: 'completed',
+    reward: { grade: 'silver', count: 1 },
+  });
+  page = mountPage();
+  await nextTick();
+  expect(page.get('.history-date').text()).toBe('2026/12/12');
+  const today = page.get('[aria-labelledby="focus-today-heading"]').text();
+  expect(today).toContain('0 分钟');
+  expect(today).toContain('番茄收获0 枚');
+  expect(today).toContain('银番茄0 枚');
+});
+
 it('按结束时间分页，删除末页唯一一条后回到上一页', async () => {
   const start = new Date(2026, 11, 5, 10).getTime();
   const records: FocusRecord[] = Array.from({ length: 21 }, (_, index) => {

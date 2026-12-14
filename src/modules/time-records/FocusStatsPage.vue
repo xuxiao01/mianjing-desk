@@ -14,14 +14,17 @@ import {
   dateFocusRange,
   focusDurationParts,
   focusCalendarDay,
-  recordsOnFocusCalendar,
   focusTrend,
   formatFocusDuration,
   shiftLocalDay,
   summarizeFocus,
-  type FocusCalendarPeriod,
   type FocusRange,
 } from './focusStats';
+import {
+  readFocusStatsSelection,
+  saveFocusStatsSelection,
+  type FocusStatsSelection,
+} from './focusStatsPreference';
 import { summarizeTaskFocus } from './focusTaskStats';
 import { useFocusTasks } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
@@ -43,26 +46,33 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   day: '2-digit',
 });
 
-const period = ref<FocusCalendarPeriod | 'today' | 'date'>('week');
-const pickedDates = ref<[number, number] | null>(null);
+const selection = ref(readFocusStatsSelection(focusCalendarDay(Date.now(), statsTimeZone.value)));
+const period = computed(() => selection.value.period);
+const pickedDates = computed(() =>
+  selection.value.period === 'date' ? selection.value.dates : null,
+);
 const today = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
-const calendarRecords = computed(() => recordsOnFocusCalendar(records.value, statsTimeZone.value));
 const weeklyRange = computed(() => calendarFocusRange(today.value, 'week'));
 const range = computed(() => {
-  if (period.value === 'date' && pickedDates.value) return dateFocusRange(...pickedDates.value);
-  if (period.value === 'today' || period.value === 'date') return dateFocusRange(today.value);
-  return calendarFocusRange(today.value, period.value);
+  const current = selection.value;
+  if (current.period === 'date') return dateFocusRange(...current.dates);
+  if (current.period === 'today') return dateFocusRange(today.value);
+  return calendarFocusRange(today.value, current.period);
 });
 const granularity = computed(() => {
   if (period.value === 'year') return 'month';
   return period.value === 'date' ? dateFocusGranularity(range.value) : 'day';
 });
-const weekly = computed(() => summarizeFocus(calendarRecords.value, weeklyRange.value));
+const weekly = computed(() =>
+  summarizeFocus(records.value, weeklyRange.value, statsTimeZone.value),
+);
 const weeklyTime = computed(() => focusDurationParts(weekly.value.elapsedMs));
-const selected = computed(() => summarizeFocus(calendarRecords.value, range.value));
-const buckets = computed(() => focusTrend(calendarRecords.value, range.value, granularity.value));
+const selected = computed(() => summarizeFocus(records.value, range.value, statsTimeZone.value));
+const buckets = computed(() =>
+  focusTrend(records.value, range.value, granularity.value, statsTimeZone.value),
+);
 const taskGroups = computed(() =>
-  summarizeTaskFocus(calendarRecords.value, range.value, tasks.value),
+  summarizeTaskFocus(records.value, range.value, tasks.value, statsTimeZone.value),
 );
 
 let dayRefresh: number | undefined;
@@ -80,9 +90,9 @@ function labelRange({ start, end }: FocusRange) {
     : `${dateFormat.format(start)} – ${dateFormat.format(last)}`;
 }
 
-function applyDates(dates: [number, number]) {
-  pickedDates.value = dates;
-  period.value = 'date';
+function selectPeriod(next: FocusStatsSelection) {
+  selection.value = next;
+  saveFocusStatsSelection(next);
 }
 </script>
 
@@ -145,15 +155,15 @@ function applyDates(dates: [number, number]) {
               :key="option.value"
               type="button"
               :aria-pressed="period === option.value"
-              @click="period = option.value"
+              @click="selectPeriod({ period: option.value })"
             >
               {{ option.label }}
             </button>
           </div>
           <FocusPeriodPicker
-            :value="period === 'date' ? pickedDates : null"
+            :value="pickedDates"
             :latest="today"
-            @apply="applyDates"
+            @apply="selectPeriod({ period: 'date', dates: $event })"
           />
         </div>
         <span v-if="period !== 'date'" class="period-date-range" aria-live="polite">

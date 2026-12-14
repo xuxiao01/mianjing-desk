@@ -53,23 +53,39 @@ describe('统计日期口径', () => {
     expect(months[11]?.start).toBe(day(2028, 12, 1));
   });
 
-  it('按结束日归属并包含首尾日，提前结束只加时长，半枚参与累加', () => {
+  it('按开始日归属并包含首尾日，提前结束只加时长，半枚参与累加', () => {
     const rows = [
       session(day(2026, 12, 29, 23), 25),
-      session(day(2026, 12, 30), 12),
+      session(day(2026, 12, 30), 25),
+      session(day(2026, 12, 30) + 12 * minuteMs, 12),
       session(day(2026, 12, 31, 9), 27, true),
       session(day(2027, 1, 1, 18), 35),
       session(day(2027, 1, 2), 50),
+      session(day(2027, 1, 2, 1), 60),
     ];
     const range = dateFocusRange(day(2026, 12, 30, 12), day(2027, 1, 1, 8));
     expect(summarizeFocus(rows, range)).toEqual({
-      elapsedMs: 74 * minuteMs,
-      count: 1.5,
-      counts: { regular: 0.5, silver: 1, gold: 0 },
+      elapsedMs: 124 * minuteMs,
+      count: 2.5,
+      counts: { regular: 0.5, silver: 1, gold: 1 },
     });
-    expect(focusTrend(rows, range, 'day').map(({ count }) => count)).toEqual([0.5, 0, 1]);
+    expect(focusTrend(rows, range, 'day').map(({ count }) => count)).toEqual([0.5, 0, 2]);
     expect(formatFocusDuration(74 * minuteMs)).toBe('1 小时 14 分钟');
     expect(formatFocusDuration(7_000)).toBe('7 秒');
+  });
+
+  it('跨年记录归入开始月份，缺少开始时间的旧记录按结束日归属', () => {
+    const midnight = day(2027, 1, 1);
+    const rows = [
+      session(midnight + 10 * minuteMs, 35),
+      { ...session(midnight, 25), openedAt: null },
+    ];
+    const range = dateFocusRange(day(2026, 12, 31), midnight);
+    expect(focusTrend(rows, range, 'month').map(({ elapsedMs }) => elapsedMs)).toEqual([
+      35 * minuteMs,
+      25 * minuteMs,
+    ]);
+    expect(summarizeFocus(rows, dateFocusRange(midnight)).elapsedMs).toBe(25 * minuteMs);
   });
 
   it('超过 31 天按月，首尾月只统计所选日期', () => {

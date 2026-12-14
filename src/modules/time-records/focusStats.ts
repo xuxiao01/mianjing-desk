@@ -75,10 +75,21 @@ function addRecord(totals: FocusTotals, record: FocusRecord) {
   }
 }
 
-export function summarizeFocus(records: readonly FocusRecord[], range: FocusRange): FocusTotals {
+// Attribute the whole session to its start, even if it was saved days later.
+export function focusRecordTime(record: FocusRecord, timeZone?: string): number {
+  const timestamp = record.openedAt ?? record.endedAt;
+  return timeZone ? focusCalendarDay(timestamp, timeZone) : timestamp;
+}
+
+export function summarizeFocus(
+  records: readonly FocusRecord[],
+  range: FocusRange,
+  timeZone?: string,
+): FocusTotals {
   const totals = emptyTotals();
   for (const record of records) {
-    if (record.endedAt >= range.start && record.endedAt < range.end) addRecord(totals, record);
+    const time = focusRecordTime(record, timeZone);
+    if (time >= range.start && time < range.end) addRecord(totals, record);
   }
   return totals;
 }
@@ -87,6 +98,7 @@ export function focusTrend(
   records: readonly FocusRecord[],
   range: FocusRange,
   granularity: FocusGranularity,
+  timeZone?: string,
 ): FocusBucket[] {
   const monthly = granularity === 'month';
   const buckets = new Map<number, FocusBucket>();
@@ -99,8 +111,9 @@ export function focusTrend(
     buckets.set(start, { start, ...emptyTotals() });
   }
   for (const record of records) {
-    if (record.endedAt < range.start || record.endedAt >= range.end) continue;
-    const start = monthly ? startOfMonth(record.endedAt) : localDay(record.endedAt);
+    const time = focusRecordTime(record, timeZone);
+    if (time < range.start || time >= range.end) continue;
+    const start = monthly ? startOfMonth(time) : localDay(time);
     const bucket = buckets.get(start);
     if (bucket) addRecord(bucket, record);
   }
@@ -142,12 +155,4 @@ export function focusCalendarDay(timestamp: number, timeZone?: string): number {
     ).getTime();
   }
   return localDay(timestamp);
-}
-
-export function recordsOnFocusCalendar(records: readonly FocusRecord[], timeZone?: string) {
-  if (!timeZone) return records;
-  return records.map((record) => ({
-    ...record,
-    endedAt: focusCalendarDay(record.endedAt, timeZone),
-  }));
 }

@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import type { FocusRecord, FocusTaskSnapshot } from './focusModel';
-import { recordsOnFocusCalendar } from './focusStats';
 import { summarizeTaskFocus } from './focusTaskStats';
 import type { FocusTask } from './focusTasks';
 
@@ -121,18 +120,15 @@ it('同名任务保留各自 ID，只有父任务直接用时也可以展开', (
   ]);
 });
 
-it('使用已换算的北京时间归属记录，覆盖跨午夜边界', () => {
+it('任务时长按北京时间的开始日归属，覆盖跨午夜边界', () => {
   const midnight = Date.UTC(2026, 11, 6, 16);
   const day = new Date(2026, 11, 7).getTime();
   const nextDay = new Date(2026, 11, 8).getTime();
-  const records = recordsOnFocusCalendar(
-    [
-      record('before', 3000, { endedAt: midnight - 1, task: project }),
-      record('after', 5000, { endedAt: midnight, task: other }),
-    ],
-    'Asia/Shanghai',
-  );
-  expect(summarizeTaskFocus(records, { start: day, end: nextDay }, [])).toMatchObject([
-    { title: other.title, seconds: 5 },
-  ]);
+  const records = [
+    record('before', 3000, { openedAt: midnight - 1, endedAt: midnight + 2999, task: project }),
+    record('after', 5000, { openedAt: midnight, endedAt: midnight + 5000, task: other }),
+  ];
+  expect(
+    summarizeTaskFocus(records, { start: day, end: nextDay }, [], 'Asia/Shanghai'),
+  ).toMatchObject([{ title: other.title, seconds: 5 }]);
 });

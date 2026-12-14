@@ -12,12 +12,7 @@ import {
   tomatoLabels,
   type FocusRecord,
 } from './focusModel';
-import {
-  dateFocusRange,
-  focusCalendarDay,
-  recordsOnFocusCalendar,
-  summarizeFocus,
-} from './focusStats';
+import { dateFocusRange, focusCalendarDay, summarizeFocus } from './focusStats';
 import { useFocusTasks } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
@@ -47,8 +42,9 @@ watch(pageCount, (count) => {
 const todayDate = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
 const today = computed(() => {
   const { elapsedMs, count, counts } = summarizeFocus(
-    recordsOnFocusCalendar(records.value, statsTimeZone.value),
+    records.value,
     dateFocusRange(todayDate.value),
+    statsTimeZone.value,
   );
   const minutes = Math.floor(elapsedMs / minuteMs);
   const seconds = Math.floor(elapsedMs / 1000) % 60;

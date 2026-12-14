@@ -1,6 +1,6 @@
 import { allocationRows, wholeSecondShares } from './focusAllocation';
 import { formatStudyTime, type FocusRecord } from './focusModel';
-import type { FocusRange } from './focusStats';
+import { focusRecordTime, type FocusRange } from './focusStats';
 import type { FocusTask } from './focusTasks';
 
 interface TaskPortion {
@@ -78,6 +78,7 @@ export function summarizeTaskFocus(
   records: readonly FocusRecord[],
   range: FocusRange,
   tasks: readonly FocusTask[],
+  timeZone?: string,
 ): FocusTaskStatGroup[] {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const parents = new Set<string>();
@@ -136,7 +137,8 @@ export function summarizeTaskFocus(
 
   for (const record of records) {
     const { endedAt, elapsedMs, parentTask } = record;
-    if (endedAt < range.start || endedAt >= range.end || elapsedMs <= 0) continue;
+    const time = focusRecordTime(record, timeZone);
+    if (time < range.start || time >= range.end || elapsedMs <= 0) continue;
     const portions = portionsOf(record);
     const parentMs = parentTask ? (parentTask.elapsedMs ?? elapsedMs) : 0;
     if (!parentTask || !Number.isSafeInteger(parentMs) || parentMs <= 0 || parentMs > elapsedMs) {
