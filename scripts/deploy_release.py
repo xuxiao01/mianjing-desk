@@ -58,7 +58,7 @@ def check_site(sha, files):
         if content_type != "text/html" or b'<div id="app">' not in body:
             raise RuntimeError(f"SPA entry failed: {path}")
     for name, digest in files.items():
-        if "/assets/" not in name and not name.endswith("favicon.svg"):
+        if "/assets/" not in name and "/brand/" not in name and not name.endswith("favicon.svg"):
             continue
         body, content_type = get("/" + name)
         if hashlib.sha256(body).hexdigest() != digest:

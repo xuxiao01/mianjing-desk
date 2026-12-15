@@ -1,3 +1,4 @@
+import { productName } from '@/shared/brand';
 import { normalizeCatalogItems, validateCatalogRevision } from '@/shared/utils/companyCatalog';
 import {
   categories,
@@ -149,7 +150,7 @@ function validateLegacyReview(value: unknown): asserts value is ReviewRecord {
 }
 export function parseSnapshot(value: unknown): DeskSnapshot {
   const data = object(value);
-  if (data.version !== 1) throw new Error('不支持的备份版本，请导入面经台 v1 备份');
+  if (data.version !== 1) throw new Error(`不支持的备份版本，请导入 ${productName} v1 备份`);
   for (const key of ['questions', 'experiences', 'occurrences', 'reviews']) {
     if (!Array.isArray(data[key]) || data[key].length > 100000) throw new Error('备份列表格式无效');
     const ids = new Set();

@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NButton, useDialog, useMessage } from 'naive-ui';
 import { ArrowLeft, CodeXml, Plus } from 'lucide-vue-next';
+import { pageTitle } from '@/shared/brand';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import DataState from '@/shared/components/DataState.vue';
 import NotebookActions from './NotebookActions.vue';
@@ -128,9 +129,9 @@ watch(
 watch(
   [selectedId, notebook],
   () => {
-    document.title =
-      (selectedId.value && notebook.value ? notebook.value.name : '算法做题本') +
-      ' · Mianjing Desk';
+    document.title = pageTitle(
+      selectedId.value && notebook.value ? notebook.value.name : '算法做题本',
+    );
   },
   { immediate: true, flush: 'post' },
 );

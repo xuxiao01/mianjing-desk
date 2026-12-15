@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { productName } from '@/shared/brand';
 import { computed, ref } from 'vue';
 import { NAlert, NButton, useDialog, useMessage } from 'naive-ui';
 import { Download, Upload, RotateCcw } from 'lucide-vue-next';
@@ -30,7 +31,7 @@ async function exportBackup() {
   if (busy.value) return;
   busy.value = true;
   try {
-    downloadText(await repository.exportRaw(), 'mianjing-desk-' + localDay() + '.json');
+    downloadText(await repository.exportRaw(), `${productName}-${localDay()}.json`);
     message.success('备份已导出');
   } catch (error) {
     message.error((error as Error).message);

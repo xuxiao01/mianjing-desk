@@ -1,4 +1,4 @@
-# 面经台 · Mianjing Desk
+# X²
 
 共享面试题库：标准题目、公司标签、实际问法，以及无侧栏的沉浸阅读。Vue 3 / TypeScript / Vite / Naive UI / Vue Query。
 

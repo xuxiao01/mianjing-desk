@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { productName } from '@/shared/brand';
 import { NButton, useDialog, useMessage } from 'naive-ui';
 import { useQuery } from '@tanstack/vue-query';
 import { queryClient } from '@/app/query-client';
@@ -57,13 +58,13 @@ function revoke(id: string) {
     <section class="menu-bar-card" aria-labelledby="menu-bar-title">
       <h2 id="menu-bar-title">Mac 菜单栏图标</h2>
       <template v-if="isMac">
-        <p>控制这台 Mac 右上角的面经台图标。</p>
+        <p>控制这台 Mac 右上角的 {{ productName }} 图标。</p>
         <div class="menu-bar-actions">
           <NButton tag="a" type="primary" href="mianjing-launcher://show">显示图标</NButton>
           <NButton tag="a" href="mianjing-launcher://hide">隐藏图标</NButton>
         </div>
         <p class="muted">
-          首次使用请先打开新版「面经台快捷入口」。浏览器可能会询问是否打开小工具。
+          首次使用请先打开新版「{{ productName }} 快捷入口」。浏览器可能会询问是否打开小工具。
         </p>
       </template>
       <p v-else class="muted">请在 Mac 上使用这个设置。</p>

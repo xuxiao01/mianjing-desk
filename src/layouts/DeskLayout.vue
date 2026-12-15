@@ -1,17 +1,29 @@
 <script setup lang="ts">
+import { productName } from '@/shared/brand';
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { BookOpen, History, NotebookPen, Settings, Settings2, Menu, X } from 'lucide-vue-next';
+import {
+  BookOpen,
+  History,
+  NotebookPen,
+  StickyNote,
+  Settings,
+  Settings2,
+  Menu,
+  X,
+} from 'lucide-vue-next';
+
+import BrandLogo from '@/shared/components/BrandLogo.vue';
+import { canEdit } from '@/modules/auth/session';
+import SessionActions from '@/modules/auth/SessionActions.vue';
 
 const route = useRoute();
 const mobileOpen = ref(false);
-const brandIcon = `${import.meta.env.BASE_URL}favicon.svg?v=mono`;
-import { canEdit } from '@/modules/auth/session';
-import SessionActions from '@/modules/auth/SessionActions.vue';
 const links = computed(() => [
   { to: '/questions', label: '我的题库', icon: BookOpen },
   { to: '/notebooks', label: '算法做题本', icon: NotebookPen },
   { to: '/time-records', label: '时间记录', icon: History },
+  { to: '/memos', label: '备忘录', icon: StickyNote },
   ...(canEdit.value ? [{ to: '/settings', label: '数据管理', icon: Settings2 }] : []),
   { to: '/preferences', label: '设置', icon: Settings },
 ]);
@@ -27,8 +39,8 @@ const links = computed(() => [
     ></button>
     <aside class="sidebar" :class="{ 'is-open': mobileOpen }">
       <RouterLink class="brand" to="/questions" @click="mobileOpen = false">
-        <img :src="brandIcon" width="37" height="37" alt="" />
-        <span>面经台</span>
+        <BrandLogo :size="48" />
+        <span>{{ productName }}</span>
       </RouterLink>
       <nav id="primary-navigation" class="primary-nav" aria-label="主导航">
         <RouterLink
@@ -55,7 +67,7 @@ const links = computed(() => [
         >
           <Menu v-if="!mobileOpen" :size="20" /><X v-else :size="20" />
         </button>
-        <span>面经台</span>
+        <span class="mobile-brand"><BrandLogo :size="34" />{{ productName }}</span>
       </header>
       <div class="page-container"><RouterView /></div>
     </main>
@@ -63,6 +75,13 @@ const links = computed(() => [
 </template>
 
 <style scoped>
+.mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
+}
 .sidebar {
   overflow-y: auto;
   overscroll-behavior-y: contain;

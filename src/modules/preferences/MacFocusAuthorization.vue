@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { productName } from '@/shared/brand';
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { NButton } from 'naive-ui';
@@ -36,7 +37,7 @@ async function authorize() {
       <h1>登录 Mac 菜单栏</h1>
       <p v-if="!challenge">请从 Mac 小工具重新打开授权页。</p>
       <template v-else-if="identity?.role !== 'admin'">
-        <p>请使用面经台管理员账号授权。</p>
+        <p>请使用 {{ productName }} 管理员账号授权。</p>
         <RouterLink :to="{ path: '/login', query: { returnTo: route.fullPath } }"
           >登录管理员账号</RouterLink
         >

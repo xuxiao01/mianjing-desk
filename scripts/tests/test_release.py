@@ -33,9 +33,11 @@ class ReleaseTests(unittest.TestCase):
         (source / "assets").mkdir(parents=True)
         (source / "index.html").write_text(
             '<div id="app"></div><script src="/mianjing/assets/app.js"></script>'
-            '<link href="/mianjing/favicon.svg">'
+            '<link rel="icon" href="/mianjing/brand/x2-penguins-256.png">'
         )
         (source / "assets/app.js").write_text(asset or 'console.log("shared")')
+        (source / "brand").mkdir()
+        (source / "brand/x2-penguins-256.png").write_bytes(b"logo")
         (source / "favicon.svg").write_text("<svg/>")
         output = self.base / f"package-{self.counter}"
         packager.package(source, output, sha)
@@ -47,7 +49,8 @@ class ReleaseTests(unittest.TestCase):
     def test_exact_manifest_and_version(self):
         site = self.release("a" * 40)
         files = deploy.validate_release(site, "a" * 40)
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 5)
+        self.assertEqual(files["mianjing/brand/x2-penguins-256.png"], hashlib.sha256(b"logo").hexdigest())
         self.assertEqual(files["mianjing/favicon.svg"], hashlib.sha256(b"<svg/>").hexdigest())
         self.assertEqual(json.loads((site / "mianjing/version.json").read_text()), {"commit": "a" * 40})
 

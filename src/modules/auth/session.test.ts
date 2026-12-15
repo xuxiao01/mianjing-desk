@@ -166,6 +166,8 @@ describe('面经会话与权限', () => {
     expect(safeReturn(target)).toBe(target);
   });
   it('返回地址保留题目、题本路径和查询参数', () => {
+    expect(safeReturn('/memos')).toBe('/memos');
+    expect(safeReturn('/memos/other')).toBe('/questions');
     expect(safeReturn('/notebooks')).toBe('/notebooks');
     expect(safeReturn('/time-records')).toBe('/time-records');
     expect(safeReturn('/time-records/stats?demo=1')).toBe('/time-records/stats?demo=1');

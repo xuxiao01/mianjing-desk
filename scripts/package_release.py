@@ -13,8 +13,11 @@ def package(dist, output, sha):
     if output.exists():
         raise ValueError("Release output already exists")
     html = (dist / "index.html").read_text()
-    if '/mianjing/assets/' not in html or '/mianjing/favicon.svg' not in html:
+    icon = "brand/x2-penguins-256.png"
+    if '/mianjing/assets/' not in html or f'/mianjing/{icon}' not in html:
         raise ValueError("Build must target /mianjing/")
+    if not (dist / icon).is_file():
+        raise ValueError(f"Missing brand icon: {icon}")
     for path in dist.rglob("*"):
         if path.is_symlink():
             raise ValueError("Symlinks are not allowed in release artifacts")

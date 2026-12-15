@@ -29,11 +29,16 @@ describe('精简导航与旧链接兼容', () => {
       global: { plugins: [router], stubs: { RouterView: true } },
     });
     try {
-      expect(wrapper.find('.brand img').attributes('src')).toBe('/mianjing/favicon.svg?v=mono');
+      expect(wrapper.get('.brand').text()).toBe('X²');
+      expect(wrapper.get('.mobile-brand').text()).toBe('X²');
+      for (const selector of ['.brand img', '.mobile-topbar img']) {
+        expect(wrapper.get(selector).attributes('src')).toBe('/mianjing/brand/x2-penguins-256.png');
+      }
       expect(wrapper.findAll('nav a').map((link) => link.attributes('href'))).toEqual([
         '/mianjing/questions',
         '/mianjing/notebooks',
         '/mianjing/time-records',
+        '/mianjing/memos',
         '/mianjing/settings',
         '/mianjing/preferences',
       ]);
@@ -92,6 +97,7 @@ describe('精简导航与旧链接兼容', () => {
       '我的题库',
       '算法做题本',
       '时间记录',
+      '备忘录',
       '数据管理',
       '设置',
     ]);
@@ -114,6 +120,11 @@ describe('精简导航与旧链接兼容', () => {
         global: { plugins: [router], stubs: { RouterView: true } },
       });
       expect(wrapper.find('nav a[href="/settings"]').exists()).toBe(false);
+      await wrapper.get('nav a[href="/memos"]').trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.meta).toEqual({ title: '备忘录', localMemos: true });
+      expect(wrapper.get('nav a[href="/memos"]').classes()).toContain('active');
+      await router.push('/preferences');
       expect(wrapper.get('nav a[href="/preferences"]').classes()).toContain('active');
       expect(router.currentRoute.value.meta.admin).toBeUndefined();
       wrapper.unmount();

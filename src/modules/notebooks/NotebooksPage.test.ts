@@ -88,6 +88,7 @@ async function boot(path = '/notebooks', base = '/') {
       { path: '/settings', component: SettingsPage, meta: { admin: true } },
       { path: '/preferences', component: { render: () => null } },
       { path: '/time-records', component: { render: () => null } },
+      { path: '/memos', component: { render: () => null } },
       { path: '/login', component: { render: () => null }, meta: { public: true } },
     ],
   });
@@ -141,6 +142,7 @@ describe('本地算法做题本界面', () => {
       '我的题库',
       '算法做题本',
       '时间记录',
+      '备忘录',
       '设置',
     ]);
     expect(localStorage.getItem(NOTEBOOK_STORAGE_KEY)).toBeNull();

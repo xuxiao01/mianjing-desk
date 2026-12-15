@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { productName } from '@/shared/brand';
 import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NInput, NButton, NForm, NFormItem } from 'naive-ui';
+import BrandLogo from '@/shared/components/BrandLogo.vue';
 import { login, safeReturn } from './session';
 const route = useRoute(),
   router = useRouter();
@@ -31,14 +33,11 @@ async function enter(guest = false) {
 <template>
   <main class="login-page">
     <section class="login-card">
-      <img
-        :src="`${$router.options.history.base.replace(/\/$/, '')}/favicon.svg`"
-        width="40"
-        height="40"
-        alt=""
-      />
-      <h1>面经台</h1>
-      <p class="muted">登录管理题库，或以游客身份浏览</p>
+      <header class="login-brand">
+        <BrandLogo :size="92" />
+        <h1>{{ productName }}</h1>
+        <p class="muted">登录管理题库，或以游客身份浏览</p>
+      </header>
       <NForm :disabled="pending" @submit.prevent="enter()">
         <NFormItem label="邮箱"
           ><NInput
@@ -82,14 +81,22 @@ async function enter(guest = false) {
   border-radius: 12px;
   padding: 32px;
 }
-.login-card h1 {
-  font-size: 26px;
-  margin: 16px 0 8px;
+.login-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 24px;
+}
+.login-brand h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  margin: 8px 0 6px;
 }
 .login-card p {
   font-size: 14px;
   line-height: 22px;
-  margin-bottom: 24px;
+  margin: 0;
 }
 .guest-entry {
   margin-top: 12px;

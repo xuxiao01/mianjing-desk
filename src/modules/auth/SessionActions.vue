@@ -8,6 +8,12 @@ const router = useRouter();
 const route = useRoute();
 const isAdmin = computed(() => identity.value?.role === 'admin');
 
+const guestContext = computed(() => {
+  const { localNotebooks, localTimeRecords, localMemos } = route.meta;
+  if (localMemos) return '本地便签';
+  if (localTimeRecords) return '本地记录';
+  return localNotebooks ? '本地题本' : '只读';
+});
 async function logout() {
   // Route guards ask about drafts before clearing the active session.
   const failure = await router.push('/login');
@@ -22,9 +28,7 @@ async function logout() {
     </div>
     <div class="session-identity">
       <span class="session-role">{{ isAdmin ? '管理员' : '游客' }}</span>
-      <span v-if="!isAdmin" class="session-context">{{
-        route.meta.localNotebooks ? '本地题本' : route.meta.localTimeRecords ? '本地记录' : '只读'
-      }}</span>
+      <span v-if="!isAdmin" class="session-context">{{ guestContext }}</span>
     </div>
     <button type="button" class="session-logout" aria-label="退出登录" @click="logout">
       <LogOut :size="14" :stroke-width="1.7" aria-hidden="true" />

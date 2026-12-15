@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { pageTitle } from '@/shared/brand';
+
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
@@ -53,6 +55,11 @@ export const router = createRouter({
       meta: { title: '任务清单', localTimeRecords: true },
     },
     {
+      path: '/memos',
+      component: () => import('@/modules/memos/MemosPage.vue'),
+      meta: { title: '备忘录', localMemos: true },
+    },
+    {
       path: '/questions/:id?',
       component: () => import('@/modules/cloud/QuestionsPage.vue'),
       meta: { title: '我的题库' },
@@ -89,5 +96,5 @@ export const router = createRouter({
       : { top: 0 },
 });
 router.afterEach((to) => {
-  document.title = String(to.meta.title || '面经台') + ' · Mianjing Desk';
+  document.title = pageTitle(String(to.meta.title || ''));
 });
