@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { ArrowLeft, ChevronRight } from 'lucide-vue-next';
 import { focusTaskColors } from './focusTaskColors';
-import { formatTaskFocusDuration, type FocusTaskStatGroup } from './focusTaskStats';
+import type { FocusTaskStatGroup } from './focusTaskStats';
+import { formatStudyTime, focusDurationParts } from './focusModel';
 
 const props = defineProps<{ groups: readonly FocusTaskStatGroup[] }>();
 const chartConfig = {
@@ -32,12 +33,15 @@ watch(selectedGroup, (group) => {
 
 const title = computed(() => activeGroup.value?.title ?? '全部任务');
 const canGoBack = computed(() => !!selectedGroup.value && props.groups.length > 1);
-const totalSeconds = computed(
+const totalMs = computed(
   () =>
-    activeGroup.value?.seconds ?? props.groups.reduce((total, group) => total + group.seconds, 0),
+    activeGroup.value?.elapsedMs ??
+    props.groups.reduce((total, group) => total + group.elapsedMs, 0),
 );
-const totalTime = computed(() => formatTaskFocusDuration(totalSeconds.value));
-const timeParts = computed(() => totalTime.value.split(/ (?=\d)/));
+const totalTime = computed(() => formatStudyTime(totalMs.value, activeGroup.value?.displayMinutes));
+const timeParts = computed(() =>
+  focusDurationParts(totalMs.value, activeGroup.value?.displayMinutes),
+);
 
 const rows = computed(() => {
   let colorIndex = 0;
@@ -46,7 +50,7 @@ const rows = computed(() => {
     : props.groups.map((group) => ({ ...group, expandable: hasBreakdown(group) }));
   return entries.map((row) => ({
     ...row,
-    color: row.seconds > 0 ? chartConfig.colors[colorIndex++ % chartConfig.colors.length] : null,
+    color: row.elapsedMs > 0 ? chartConfig.colors[colorIndex++ % chartConfig.colors.length] : null,
   }));
 });
 
@@ -56,9 +60,9 @@ const ringFill = computed(() => {
 
   let elapsed = 0;
   const stops = segments.flatMap((row) => {
-    const start = (elapsed / totalSeconds.value) * 360;
-    elapsed += row.seconds;
-    const end = (elapsed / totalSeconds.value) * 360;
+    const start = (elapsed / totalMs.value) * 360;
+    elapsed += row.elapsedMs;
+    const end = (elapsed / totalMs.value) * 360;
     const gap = Math.min(chartConfig.separatorDegrees, (end - start) / 8);
     return [`${row.color} ${start}deg ${end - gap}deg`, `var(--surface) ${end - gap}deg ${end}deg`];
   });
@@ -105,7 +109,7 @@ async function returnToOverview() {
         <div class="task-stats-ring-center" aria-hidden="true">
           <span class="task-stats-ring-title" :title="title">{{ title }}</span>
           <strong class="task-stats-ring-total">
-            <span v-for="part in timeParts" :key="part">{{ part }}</span>
+            <span v-for="part in timeParts" :key="part.unit">{{ part.value }} {{ part.unit }}</span>
           </strong>
         </div>
       </div>
@@ -124,7 +128,9 @@ async function returnToOverview() {
               aria-hidden="true"
             />
             <span class="task-stats-name">{{ row.title }}</span>
-            <span class="task-stats-time">{{ formatTaskFocusDuration(row.seconds) }}</span>
+            <span class="task-stats-time">{{
+              formatStudyTime(row.elapsedMs, row.displayMinutes)
+            }}</span>
             <ChevronRight
               v-if="row.expandable"
               class="task-stats-chevron"

@@ -8,7 +8,7 @@ import { personalApi } from './api';
 import { focusAccountApi, type AccountFocusSnapshot } from '@/modules/time-records/focusAccount';
 import { saveFocusRecord } from '@/modules/time-records/focusStorage';
 import { useFocusClock, useFocusTimer } from '@/modules/time-records/useFocusTimer';
-import type { FocusRecord } from '@/modules/time-records/focusModel';
+import { minuteMs, type FocusRecord } from '@/modules/time-records/focusModel';
 
 const admin = {
   role: 'admin',
@@ -108,7 +108,7 @@ it('根据版本提交确认，网络失败保留正在编辑的时长并可重�
   const save = vi.spyOn(focusAccountApi, 'send').mockRejectedValueOnce(new ApiError('网络失败', 0));
   const timer = openClock();
   await flushPromises();
-  timer.setReviewDuration({ minutes: '2', seconds: '0' });
+  timer.setReviewDuration({ hours: '0', minutes: '2' });
   await timer.retrySave();
   await flushPromises();
   expect(timer.saveError.value).toContain('网络失败');
@@ -167,7 +167,7 @@ it('账号刷新后仅恢复相同轮次的补选与锁定，保存按原任务�
   timer.addReviewTask(added);
   timer.addReviewTask(added);
   timer.addReviewTask({ ...added, id: 'c', parentId: 'other' });
-  timer.setReviewDuration({ minutes: '1', seconds: '5' });
+  timer.setReviewDuration({ hours: '1', minutes: '5' });
   timer.changePercent(1, 30);
   timer.fixShare(1);
   timer.setReviewOpen(false);
@@ -175,7 +175,7 @@ it('账号刷新后仅恢复相同轮次的补选与锁定，保存按原任务�
   timer = openClock();
   await flushPromises();
   expect(timer.reviewOpen.value).toBe(false);
-  expect(timer.reviewRecord.value?.elapsedMs).toBe(65_000);
+  expect(timer.reviewRecord.value?.elapsedMs).toBe(65 * minuteMs);
   expect(timer.reviewRecord.value?.allocations?.map((row) => row.percent)).toEqual([70, 30]);
   expect(timer.allocationDraft.value).toMatchObject({ addedTaskIds: ['b'], fixedTaskIds: ['b'] });
   timer.setReviewOpen(true);
@@ -184,7 +184,7 @@ it('账号刷新后仅恢复相同轮次的补选与锁定，保存按原任务�
     {
       action: 'save',
       roundId: 'round',
-      elapsedMs: 65_000,
+      elapsedMs: 65 * minuteMs,
       shares: [70, 30],
       additionalTaskIds: ['b'],
     },
@@ -204,10 +204,35 @@ it('服务器已有另一轮待确认记录时丢弃上一轮草稿', async () =
   const status = vi.spyOn(focusAccountApi, 'status').mockResolvedValue(review);
   let timer = openClock();
   await flushPromises();
-  timer.setReviewDuration({ minutes: '99', seconds: '1' });
+  timer.setReviewDuration({ hours: '99', minutes: '1' });
   wrapper!.unmount();
   status.mockResolvedValue({ ...review, pending: { ...record, id: 'another-round' } });
   timer = openClock();
   await flushPromises();
   expect(timer.reviewRecord.value?.elapsedMs).toBe(record.elapsedMs);
+});
+
+it('账号恢复旧版已编辑草稿时保留原秒数，刷新后仍能精确提交', async () => {
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue(review);
+  sessionStorage.setItem(
+    'mianjing.focus-review.v1.2',
+    JSON.stringify({
+      roundId: 'round',
+      revision: 3,
+      durationDraft: { minutes: '115', seconds: '44' },
+    }),
+  );
+  let timer = openClock();
+  await flushPromises();
+  expect(timer.durationDraft.value).toMatchObject({ hours: '1', minutes: '56' });
+  expect(timer.reviewRecord.value?.elapsedMs).toBe(6944000);
+  timer.setReviewOpen(false);
+  wrapper!.unmount();
+  timer = openClock();
+  await flushPromises();
+  const save = vi
+    .spyOn(focusAccountApi, 'send')
+    .mockResolvedValue({ session: { ...idle, revision: 4 }, record });
+  await timer.retrySave();
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ elapsedMs: 6944000 }), 3);
 });

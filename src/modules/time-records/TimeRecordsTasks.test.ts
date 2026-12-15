@@ -174,7 +174,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   window.dispatchEvent(new Event('pageshow'));
   await nextTick();
   expect(page.get('.task-note').text()).toBe('专注中 · 本轮 00:00:03');
-  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['0 秒', '0 秒']);
+  expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['0 分钟', '0 分钟']);
   await page.get('[aria-label="完成 整理错题"]').trigger('click');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('整理错题');
 
@@ -204,16 +204,16 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await click('结束并记录');
   await submitRecord();
   await follow('/time-records/tasks');
-  expect(page.get('.task-note').text()).toBe('待保存 · 本轮 00:00:08');
+  expect(page.get('.task-note').text()).toBe('待保存 · 本轮 不足 1 分钟');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]').element.disabled).toBe(true);
-  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('0 秒');
+  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('0 分钟');
   write.mockRestore();
   await follow('/time-records');
   await submitRecord('重试保存');
   expect(readFocusRecords()[0]?.task).toEqual({ id, title: '复习图论' });
-  expect(page.get('.history-duration').text()).toBe('8 秒');
+  expect(page.get('.history-duration').text()).toBe('不足 1 分钟');
   await follow('/time-records/tasks');
-  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('8 秒');
+  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('不足 1 分钟');
   const complete = page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]');
   expect(complete.element.disabled).toBe(false);
   await complete.trigger('click');
@@ -224,7 +224,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await follow('/time-records/tasks');
   page.get<HTMLDetailsElement>('.done-tasks').element.open = true;
   await page.get('[aria-label="恢复待办 复习图论"]').trigger('click');
-  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('8 秒');
+  expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('不足 1 分钟');
   expect(readFocusRecords()[0]?.task?.title).toBe('复习图论');
   await follow('/time-records');
   expect(page.getComponent(NSelect).props('options')).toHaveLength(2);
@@ -254,20 +254,20 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   await click('结束并记录');
   document.querySelector<HTMLButtonElement>('.duration-readout')!.click();
   await nextTick();
-  const seconds = document.querySelector<HTMLInputElement>('#focus-record-seconds')!;
-  seconds.value = '12';
-  seconds.dispatchEvent(new Event('input', { bubbles: true }));
+  const minutes = document.querySelector<HTMLInputElement>('#focus-record-minutes')!;
+  minutes.value = '12';
+  minutes.dispatchEvent(new Event('input', { bubbles: true }));
   await nextTick();
   await submitRecord();
   expect(readFocusRecords()).toHaveLength(1);
-  expect(page.get('.history-duration').text()).toBe('12 秒');
+  expect(page.get('.history-duration').text()).toBe('12 分钟');
 
   await follow('/time-records/tasks');
   await page.get('[aria-label="展开 算法复习的子任务"]').trigger('click');
   expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
-    '12 秒',
-    '6 秒',
-    '6 秒',
+    '12 分钟',
+    '6 分钟',
+    '6 分钟',
   ]);
   await openTaskMenu('算法复习');
   expect(document.querySelector('[role="menuitem"][aria-disabled="true"]')?.textContent).toContain(
@@ -279,7 +279,10 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   await vi.waitFor(() => expect(document.querySelector('.n-dialog')).not.toBeNull());
   clickConfirmation('删除');
   await vi.waitFor(() =>
-    expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['12 秒', '6 秒']),
+    expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
+      '12 分钟',
+      '6 分钟',
+    ]),
   );
   expect(readFocusRecords()[0]?.parentTask?.title).toBe('算法复习');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
@@ -296,7 +299,7 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
   await follow('/time-records');
   await follow('/time-records/stats');
-  expect(page.get('.weekly-metrics').text()).toContain('12 秒');
+  expect(page.get('.weekly-metrics').text()).toContain('12 分钟');
   expect(page.get('.weekly-metrics').text()).toContain('0.5 枚');
 });
 
@@ -365,27 +368,27 @@ it('父任务按历史分配份额累计，原记录和全站统计不重复计�
   saveFocusRecord({
     id: 'project-mixed-history',
     mode: 'count-up',
-    openedAt: now - 10_000,
+    openedAt: now - 10 * 60_000,
     endedAt: now,
-    elapsedMs: 10_000,
+    elapsedMs: 10 * 60_000,
     status: 'completed',
-    reward: tomatoFor(10_000),
+    reward: tomatoFor(10 * 60_000),
     allocations: [
       { ...child, percent: 40 },
       { ...other, percent: 60 },
     ],
-    parentTask: { ...parent, elapsedMs: 4000 },
+    parentTask: { ...parent, elapsedMs: 4 * 60_000 },
   });
   await openPage('/time-records/tasks');
   await page.get('[aria-label="展开 项目的子任务"]').trigger('click');
   expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
-    '4 秒',
-    '4 秒',
-    '6 秒',
+    '4 分钟',
+    '4 分钟',
+    '6 分钟',
   ]);
   await follow('/time-records');
   await follow('/time-records/stats');
-  expect(page.get('.weekly-metrics').text()).toContain('10 秒');
+  expect(page.get('.weekly-metrics').text()).toContain('10 分钟');
   expect(page.get('.weekly-metrics').text()).toContain('0.5 枚');
 });
 
@@ -418,14 +421,14 @@ it('累计时长按任务 ID 汇总，包含提前结束，删除和读取重试
   record('free', 90 * minuteMs);
   await openPage('/time-records/tasks');
   const durations = () => page.findAll('.task-duration').map((item) => item.text());
-  expect(durations()).toEqual(['1 小时 2 分钟 3 秒', '7 秒']);
+  expect(durations()).toEqual(['1 小时 2 分钟', '不足 1 分钟']);
 
   deleteFocusRecord('early');
   window.dispatchEvent(
     new StorageEvent('storage', { key: focusRecordPrefix + 'early', storageArea: localStorage }),
   );
   await nextTick();
-  expect(durations()).toEqual(['1 小时', '7 秒']);
+  expect(durations()).toEqual(['1 小时', '不足 1 分钟']);
 
   const getItem = Storage.prototype.getItem;
   const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
@@ -443,7 +446,7 @@ it('累计时长按任务 ID 汇总，包含提前结束，删除和读取重试
   expect(page.get('.task-read-error').text()).toContain('暂时无法读取专注时长');
   read.mockRestore();
   await click('重试读取');
-  expect(durations()).toEqual(['1 小时', '7 秒']);
+  expect(durations()).toEqual(['1 小时', '不足 1 分钟']);
 });
 
 it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删除后保留统计', async () => {
@@ -518,7 +521,10 @@ it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删
   await follow('/time-records');
   expect(page.getComponent(NSelect).props('value')).toBe('');
   expect(page.get('.focus-metrics').text()).toBe(metrics);
-  expect(page.findAll('.history-duration').map((cell) => cell.text())).toEqual(['5 秒', '1 分钟']);
+  expect(page.findAll('.history-duration').map((cell) => cell.text())).toEqual([
+    '不足 1 分钟',
+    '1 分钟',
+  ]);
 });
 
 it('已完成任务可改名，删除失败保留任务，确认重试后才移除', async () => {
@@ -567,7 +573,7 @@ it('修改时发现另一个标签页已删除任务，不会重建它', async (
   expect(document.body.textContent).toContain('这项任务已不存在。');
 });
 
-it('跨组的父任务与子任务共用余秒，直接计时的父任务不重复累加', async () => {
+it('跨组的父任务与子任务共用剩余分钟，直接计时的父任务不重复累加', async () => {
   const now = Date.now();
   const project = { id: 'project', title: '项目' };
   const child = { id: 'child', title: '开发' };
@@ -586,11 +592,11 @@ it('跨组的父任务与子任务共用余秒，直接计时的父任务不重�
   saveFocusRecord({
     id: 'multi',
     mode: 'count-up',
-    openedAt: now - 3000,
+    openedAt: now - 180000,
     endedAt: now,
-    elapsedMs: 3000,
+    elapsedMs: 180000,
     status: 'completed',
-    reward: tomatoFor(3000),
+    reward: tomatoFor(180000),
     allocations: [
       { ...child, parentTask: project, percent: 50 },
       { ...direct, parentTask: direct, percent: 50 },
@@ -599,8 +605,8 @@ it('跨组的父任务与子任务共用余秒，直接计时的父任务不重�
   await openPage('/time-records/tasks');
   await page.get('[aria-label="展开 项目的子任务"]').trigger('click');
   expect(page.findAll('.task-duration').map((item) => item.text())).toEqual([
-    '2 秒',
-    '2 秒',
-    '1 秒',
+    '2 分钟',
+    '2 分钟',
+    '1 分钟',
   ]);
 });

@@ -308,7 +308,7 @@ it('禁用未来日期，取消、Esc 和点击外部都不应用日历草稿', 
   expect(trigger.text()).toBe('选日期');
 });
 
-it('仅有一个父任务时直接展示各段的整秒时长及匹配色块', async () => {
+it('仅有一个父任务时直接展示各段的分钟时长，保留极短任务色块', async () => {
   const parentTask = { id: 'project', title: '项目' };
   for (const [id, title, seconds] of [
     ['hku', '港大-项目', 4090],
@@ -321,15 +321,15 @@ it('仅有一个父任务时直接展示各段的整秒时长及匹配色块', a
   await openStats();
   const taskStats = page.get('[aria-labelledby="task-stats-heading"]');
   const ring = taskStats.get<HTMLElement>('.task-stats-ring');
-  expect(ring.attributes('aria-label')).toBe('项目 · 2 小时 49 分钟 39 秒');
+  expect(ring.attributes('aria-label')).toBe('项目 · 2 小时 50 分钟');
   const fill = ring.element.style.getPropertyValue('--ring-fill');
   expect(fill).toMatch(/^conic-gradient\(/);
-  expect(fill.match(/#[0-9a-f]{6}/g)).toHaveLength(3);
+  expect(fill.match(/#[0-9a-f]{6}/g)).toHaveLength(4);
   expect(taskStats.findAll('.task-stats-time').map((row) => row.text())).toEqual([
-    '1 小时 8 分钟 10 秒',
-    '1 小时 3 分钟 17 秒',
-    '38 分钟 12 秒',
-    '0 秒',
+    '1 小时 8 分钟',
+    '1 小时 4 分钟',
+    '38 分钟',
+    '不足 1 分钟',
   ]);
   expect(taskStats.find('.task-stats-back').exists()).toBe(false);
 });
@@ -340,10 +340,10 @@ it('详情保留直接计时和未分项的历史用时', async () => {
   seed('historical', now.getTime(), 2000, { parentTask });
   await openStats();
   const taskStats = page.get('[aria-labelledby="task-stats-heading"]');
-  expect(taskStats.get('.task-stats-ring').attributes('aria-label')).toBe('项目 · 3 秒');
+  expect(taskStats.get('.task-stats-ring').attributes('aria-label')).toBe('项目 · 不足 1 分钟');
   expect(taskStats.findAll('.task-stats-list li').map((row) => row.text())).toEqual([
-    '直接计时1 秒',
-    '历史未分项2 秒',
+    '直接计时不足 1 分钟',
+    '历史未分项不足 1 分钟',
   ]);
 });
 
@@ -367,4 +367,16 @@ it('旧示例链接直接读取现有真实记录', async () => {
   expect(page.get('.weekly-metrics').text()).toContain('7 分钟');
   expect(readFocusRecords()).toEqual([record]);
   expect(writes).not.toHaveBeenCalled();
+});
+
+it('多条短时记录先累加后取整，图表提示和明细不再显示秒数', async () => {
+  seed('first', now.getTime(), 45000, { task: { id: 'a', title: '甲' } });
+  seed('second', now.getTime(), 45000, { task: { id: 'b', title: '乙' } });
+  await openStats();
+  expect(page.get('.weekly-metrics').text()).toContain('2 分钟');
+  expect(page.get('.period-totals').text()).toContain('2 分钟');
+  expect(page.get('.trend-details tbody').text()).toContain('2 分钟');
+  expect(page.get('.trend-axis').text()).not.toMatch(/秒|\./);
+  expect(page.get('.trend-bar').element.parentElement?.title).toContain('2 分钟');
+  expect(page.findAll('.task-stats-time').map((node) => node.text())).toEqual(['1 分钟', '1 分钟']);
 });

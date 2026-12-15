@@ -37,8 +37,10 @@ export interface FocusAllocationDraft {
 }
 
 export interface FocusDurationDraft {
+  hours: string;
   minutes: string;
-  seconds: string;
+  // A previously edited minutes/seconds draft may differ from the measured round.
+  legacyElapsedMs?: number;
   open?: boolean;
 }
 
@@ -77,20 +79,24 @@ export interface FocusSession extends FocusSelection {
   submitted?: true;
 }
 
+export function roundedMinutes(ms: number) {
+  return ms < minuteMs ? 0 : Math.round(ms / minuteMs);
+}
+
 export function draftFocusDuration(elapsedMs: number): FocusDurationDraft {
-  return {
-    minutes: String(Math.floor(elapsedMs / minuteMs)),
-    seconds: String(Math.floor(elapsedMs / 1000) % 60),
-  };
+  const total = roundedMinutes(elapsedMs);
+  return { hours: String(Math.floor(total / 60)), minutes: String(total % 60) };
 }
 
 export function resolveFocusDuration(draft: FocusDurationDraft, elapsedMs: number) {
-  if (!/^\d+$/.test(draft.minutes) || !/^\d+$/.test(draft.seconds)) return null;
-  const seconds = Number(draft.seconds);
-  const adjustedMs = Number(draft.minutes) * minuteMs + seconds * 1000;
-  if (seconds >= 60 || adjustedMs < 1000 || !Number.isSafeInteger(adjustedMs)) return null;
-  // Keep the measured milliseconds when the displayed whole-second value is unchanged.
-  return adjustedMs === Math.floor(elapsedMs / 1000) * 1000 ? elapsedMs : adjustedMs;
+  if (!/^\d+$/.test(draft.hours) || !/^\d+$/.test(draft.minutes)) return null;
+  const minutes = Number(draft.minutes);
+  if (minutes >= 60) return null;
+  const total = Number(draft.hours) * 60 + minutes;
+  const original = draft.legacyElapsedMs ?? elapsedMs;
+  // Reopening the editor or returning to its original value must preserve the measured time.
+  if (total === roundedMinutes(original)) return original;
+  return isFocusMinutes(total) ? total * minuteMs : null;
 }
 
 export function isFocusTaskSnapshot(value: unknown): value is FocusTaskSnapshot {
@@ -132,10 +138,17 @@ export function formatClock(seconds: number, showHours = false) {
   return parts.map((part) => String(part).padStart(2, '0')).join(':');
 }
 
-export function formatStudyTime(ms: number) {
-  if (ms < 1000) return '0 秒';
-  const minutes = Math.floor(ms / minuteMs);
-  const seconds = Math.floor(ms / 1000) % 60;
-  if (!minutes && seconds) return `${seconds} 秒`;
-  return seconds ? `${minutes} 分钟 ${seconds} 秒` : `${minutes} 分钟`;
+export function focusDurationParts(ms: number, minutes = roundedMinutes(ms)) {
+  if (!minutes && ms > 0) return [{ value: '不足 1', unit: '分钟' }];
+  const hours = Math.floor(minutes / 60);
+  const parts = [];
+  if (hours) parts.push({ value: hours, unit: '小时' });
+  if (!hours || minutes % 60) parts.push({ value: minutes % 60, unit: '分钟' });
+  return parts;
+}
+
+export function formatStudyTime(ms: number, minutes = roundedMinutes(ms)) {
+  return focusDurationParts(ms, minutes)
+    .map(({ value, unit }) => `${value} ${unit}`)
+    .join(' ');
 }

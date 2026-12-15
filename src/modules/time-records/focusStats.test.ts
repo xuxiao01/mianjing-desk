@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { minuteMs, tomatoFor, type FocusRecord } from './focusModel';
+import { formatStudyTime, minuteMs, tomatoFor, type FocusRecord } from './focusModel';
 import {
   calendarFocusRange,
   dateFocusGranularity,
   dateFocusRange,
   focusCalendarDay,
   focusTrend,
-  formatFocusDuration,
   summarizeFocus,
 } from './focusStats';
 
@@ -70,8 +69,8 @@ describe('统计日期口径', () => {
       counts: { regular: 0.5, silver: 1, gold: 1 },
     });
     expect(focusTrend(rows, range, 'day').map(({ count }) => count)).toEqual([0.5, 0, 2]);
-    expect(formatFocusDuration(74 * minuteMs)).toBe('1 小时 14 分钟');
-    expect(formatFocusDuration(7_000)).toBe('7 秒');
+    expect(formatStudyTime(74 * minuteMs)).toBe('1 小时 14 分钟');
+    expect(formatStudyTime(7_000)).toBe('不足 1 分钟');
   });
 
   it('跨年记录归入开始月份，缺少开始时间的旧记录按结束日归属', () => {
@@ -102,4 +101,20 @@ describe('统计日期口径', () => {
       [day(2027, 1, 1), 1],
     ]);
   });
+});
+
+it.each([
+  [0, '0 分钟'],
+  [15_000, '不足 1 分钟'],
+  [59_999, '不足 1 分钟'],
+  [60_000, '1 分钟'],
+  [89_999, '1 分钟'],
+  [90_000, '2 分钟'],
+  [3599999, '1 小时'],
+  [3570000, '1 小时'],
+  [3615000, '1 小时'],
+  [6330000, '1 小时 46 分钟'],
+  [6944000, '1 小时 56 分钟'],
+])('显示 %i 毫秒为 %s', (ms, text) => {
+  expect(formatStudyTime(ms)).toBe(text);
 });

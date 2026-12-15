@@ -53,18 +53,18 @@ it('按快照合并父任务、直接计时和子任务，改名合并且已删�
 
   expect(groups[0]).toMatchObject({
     title: '新项目名',
-    seconds: 11,
+    elapsedMs: 11021,
     children: [
-      { title: '直接计时', seconds: 3 },
-      { title: '新笔记名', seconds: 5 },
-      { title: archived.title, seconds: 3 },
+      { title: '直接计时', elapsedMs: 3050 },
+      { title: '新笔记名', elapsedMs: 4971 },
+      { title: archived.title, elapsedMs: 3000 },
     ],
   });
-  expect(groups.slice(1).map(({ title, seconds }) => [title, seconds])).toEqual([
-    ['自由专注', 2],
-    ['其他任务', 1],
+  expect(groups.slice(1).map(({ title, elapsedMs }) => [title, elapsedMs])).toEqual([
+    ['自由专注', 1780],
+    ['其他任务', 1200],
   ]);
-  expect(groups.reduce((sum, group) => sum + group.seconds, 0)).toBe(14);
+  expect(groups.reduce((sum, group) => sum + group.elapsedMs, 0)).toBe(14001);
 });
 
 it('旧混合记录只计入保存的父任务份额，可从满额一侧确定余下的历史子项', () => {
@@ -76,8 +76,12 @@ it('旧混合记录只计入保存的父任务份额，可从满额一侧确定�
     ],
   });
   expect(summarizeTaskFocus([mixed], range, [task(other)])).toMatchObject([
-    { title: other.title, seconds: 6, children: [] },
-    { title: project.title, seconds: 4, children: [{ title: archived.title, seconds: 4 }] },
+    { title: other.title, elapsedMs: 6000, children: [] },
+    {
+      title: project.title,
+      elapsedMs: 4000,
+      children: [{ title: archived.title, elapsedMs: 4000 }],
+    },
   ]);
 });
 
@@ -93,14 +97,14 @@ it('旧混合记录只展开能确认的子项，从父任务和独立份额分�
   expect(summarizeTaskFocus([mixed], range, [task(notes, project.id), task(other)])).toMatchObject([
     {
       title: project.title,
-      seconds: 4,
+      elapsedMs: 4000,
       children: [
-        { title: notes.title, seconds: 2 },
-        { title: '历史未分项', seconds: 2 },
+        { title: notes.title, elapsedMs: 2000 },
+        { title: '历史未分项', elapsedMs: 2000 },
       ],
     },
-    { title: '历史未分项', seconds: 3, children: [] },
-    { title: other.title, seconds: 3, children: [] },
+    { title: '历史未分项', elapsedMs: 3000, children: [] },
+    { title: other.title, elapsedMs: 3000, children: [] },
   ]);
 });
 
@@ -110,12 +114,12 @@ it('同名任务保留各自 ID，只有父任务直接用时也可以展开', (
     record('b', 3000, { task: { ...other, title: project.title } }),
   ];
   expect(summarizeTaskFocus(items, range, [task(notes, project.id)])).toMatchObject([
-    { key: 'task:other', title: project.title, seconds: 3, children: [] },
+    { key: 'task:other', title: project.title, elapsedMs: 3000, children: [] },
     {
       key: 'task:project',
       title: project.title,
-      seconds: 2,
-      children: [{ title: '直接计时', seconds: 2 }],
+      elapsedMs: 2000,
+      children: [{ title: '直接计时', elapsedMs: 2000 }],
     },
   ]);
 });
@@ -130,7 +134,7 @@ it('任务时长按北京时间的开始日归属，覆盖跨午夜边界', () =
   ];
   expect(
     summarizeTaskFocus(records, { start: day, end: nextDay }, [], 'Asia/Shanghai'),
-  ).toMatchObject([{ title: other.title, seconds: 5 }]);
+  ).toMatchObject([{ title: other.title, elapsedMs: 5000 }]);
 });
 
 it('跨组分配按快照汇总，同名子任务与直接计时都只记一次', () => {
@@ -148,8 +152,8 @@ it('跨组分配按快照汇总，同名子任务与直接计时都只记一次'
     range,
     [],
   );
-  expect(groups.map((group) => group.seconds)).toEqual([36, 18, 6]);
-  expect(groups[0].children.map((child) => child.seconds)).toEqual([24, 12]);
-  expect(groups[1].children[0].seconds).toBe(18);
+  expect(groups.map((group) => group.elapsedMs)).toEqual([36000, 18000, 6000]);
+  expect(groups[0].children.map((child) => child.elapsedMs)).toEqual([24000, 12000]);
+  expect(groups[1].children[0].elapsedMs).toBe(18000);
   expect(groups[2].children).toHaveLength(0);
 });

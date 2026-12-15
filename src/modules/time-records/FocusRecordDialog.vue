@@ -68,7 +68,8 @@ const groups = computed(() => {
     {
       title?: string;
       percent: number;
-      seconds: number;
+      elapsedMs: number;
+      displayMinutes: number;
       entries: { row: Row; index: number }[];
     }
   >();
@@ -78,13 +79,15 @@ const groups = computed(() => {
       result.set(key, {
         title: row.parentTask?.title,
         percent: 0,
-        seconds: 0,
+        elapsedMs: 0,
+        displayMinutes: 0,
         entries: [],
       });
     const group = result.get(key)!;
     group.entries.push({ row, index });
     group.percent += row.percent;
-    group.seconds += row.displaySeconds;
+    group.elapsedMs += row.elapsedMs;
+    group.displayMinutes += row.displayMinutes;
   });
   return result;
 });
@@ -168,22 +171,24 @@ const saveButton = ref<InstanceType<typeof NButton>>();
 const durationButton = ref<HTMLButtonElement>();
 const editStart = ref<FocusDurationDraft | null>(null);
 const durationFields = [
+  { field: 'hours', label: '小时' },
   { field: 'minutes', label: '分钟' },
-  { field: 'seconds', label: '秒' },
 ] as const;
-const displayedDuration = computed(() => {
-  const record = reviewRecord.value;
-  if (!record) return null;
-  const { minutes, seconds } = draftFocusDuration(record.elapsedMs);
-  return { minutes: minutes.padStart(2, '0'), seconds: seconds.padStart(2, '0') };
-});
+const displayedDuration = computed(
+  () => reviewRecord.value && formatStudyTime(reviewRecord.value.elapsedMs),
+);
 const editingDuration = computed(
   () =>
     !!durationDraft.value &&
     !reviewLocked.value &&
     (editStart.value !== null || !reviewRecord.value),
 );
-const longDuration = computed(() => (durationDraft.value?.minutes.length ?? 0) > 5);
+const durationSize = computed(() => {
+  if (editingDuration.value)
+    return (durationDraft.value?.hours.length ?? 0) > 3 ? 'long' : 'medium';
+  const length = displayedDuration.value?.length ?? 0;
+  return length > 12 ? 'long' : length > 6 ? 'medium' : 'short';
+});
 const percentEdit = ref<{ id: string; value: string } | null>(null);
 let sliderWeights: number[] | undefined;
 
@@ -328,10 +333,10 @@ function focusDurationInput(field = 'minutes') {
 
 function startDurationEdit() {
   if (reviewLocked.value || !durationDraft.value || !displayedDuration.value) return;
-  const { minutes, seconds } = durationDraft.value;
-  editStart.value = { minutes, seconds };
-  setReviewDuration(displayedDuration.value);
-  focusDurationInput(Number(displayedDuration.value.minutes) === 0 ? 'seconds' : 'minutes');
+  editStart.value = { ...durationDraft.value };
+  const { hours, minutes } = durationDraft.value;
+  setReviewDuration({ hours: hours.padStart(2, '0'), minutes: minutes.padStart(2, '0') });
+  focusDurationInput(Number(hours) ? 'hours' : 'minutes');
 }
 
 function handleDurationKey(event: KeyboardEvent) {
@@ -393,13 +398,7 @@ function handleDurationKey(event: KeyboardEvent) {
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div class="allocation-body">
           <div :class="{ 'allocation-layout': allocationDraft }">
-            <div
-              class="record-duration"
-              :class="{
-                'duration-long': longDuration,
-                'duration-medium': durationDraft?.minutes.length === 5,
-              }"
-            >
+            <div class="record-duration" :class="'duration-' + durationSize">
               <div class="duration-dial">
                 <FocusAllocationRing
                   v-if="allocationDraft && active"
@@ -416,7 +415,6 @@ function handleDurationKey(event: KeyboardEvent) {
                     aria-label="编辑记录用时"
                   >
                     <template v-for="{ field, label } in durationFields" :key="field">
-                      <span v-if="field === 'seconds'" aria-hidden="true">:</span>
                       <input
                         :id="'focus-record-' + field"
                         class="duration-input"
@@ -429,7 +427,7 @@ function handleDurationKey(event: KeyboardEvent) {
                         :style="{
                           inlineSize:
                             Math.min(
-                              field === 'minutes' ? 12 : 2,
+                              field === 'hours' ? 10 : 2,
                               Math.max(2, durationDraft[field].length),
                             ) + 'ch',
                         }"
@@ -437,6 +435,7 @@ function handleDurationKey(event: KeyboardEvent) {
                           setReviewDuration({ [field]: ($event.target as HTMLInputElement).value })
                         "
                       />
+                      <span class="duration-unit" aria-hidden="true">{{ label }}</span>
                     </template>
                   </div>
                   <button
@@ -444,17 +443,11 @@ function handleDurationKey(event: KeyboardEvent) {
                     ref="durationButton"
                     class="duration-clock duration-readout"
                     type="button"
-                    :aria-label="
-                      '修改记录用时，当前 ' +
-                      displayedDuration.minutes +
-                      ' 分 ' +
-                      displayedDuration.seconds +
-                      ' 秒'
-                    "
+                    :aria-label="'修改记录用时，当前 ' + displayedDuration"
                     :disabled="reviewLocked"
                     @click="startDurationEdit"
                   >
-                    <span>{{ displayedDuration.minutes }}:{{ displayedDuration.seconds }}</span>
+                    <span>{{ displayedDuration }}</span>
                     <Pencil
                       v-if="!reviewLocked"
                       class="duration-pencil"
@@ -473,7 +466,7 @@ function handleDurationKey(event: KeyboardEvent) {
                 class="allocation-error"
                 role="alert"
               >
-                请输入至少 1 秒的用时，分钟和秒须为整数，秒数为 0–59。
+                修改后的用时至少为 1 分钟，小时和分钟须为非负整数，分钟为 0–59。
               </p>
             </div>
             <div v-if="allocationDraft && active" class="allocation-pane">
@@ -483,7 +476,9 @@ function handleDurationKey(event: KeyboardEvent) {
                     <strong>{{ group.title }}</strong>
                     <span
                       >{{ group.percent }}% ·
-                      {{ reviewRecord ? formatStudyTime(group.seconds * 1000) : '—' }}</span
+                      {{
+                        reviewRecord ? formatStudyTime(group.elapsedMs, group.displayMinutes) : '—'
+                      }}</span
                     >
                   </div>
                   <div
@@ -767,15 +762,18 @@ function handleDurationKey(event: KeyboardEvent) {
   border-radius: var(--radius);
   color: var(--heading);
   background: transparent;
-  font-size: clamp(35px, 8.5vw, 46px);
+  font-size: clamp(24px, 7vw, 36px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
 }
+.duration-medium .duration-clock {
+  font-size: clamp(19px, 5.3vw, 26px);
+}
 .duration-long .duration-clock {
   padding-inline: 20px;
-  font-size: clamp(18px, 5vw, 26px);
+  font-size: clamp(14px, 4vw, 18px);
 }
 .duration-readout {
   position: relative;
@@ -794,11 +792,20 @@ function handleDurationKey(event: KeyboardEvent) {
   color: var(--muted);
 }
 .duration-editor {
+  column-gap: 3px;
   border-color: var(--line-strong);
   background: var(--surface);
 }
 .duration-editor:focus-within {
   border-color: var(--primary);
+}
+.duration-unit:not(:last-child) {
+  margin-inline-end: 4px;
+}
+.duration-unit {
+  color: var(--muted);
+  font-size: max(12px, 0.6em);
+  font-weight: 500;
 }
 .duration-input {
   min-width: 0;
@@ -855,15 +862,22 @@ function handleDurationKey(event: KeyboardEvent) {
   width: 100%;
   min-height: 0;
   padding: 3px 0 18px;
-  font-size: min(22cqi, 34px);
+  font-size: min(18cqi, 28px);
 }
 .allocation-layout .duration-medium .duration-clock {
-  font-size: 18cqi;
+  font-size: 12.5cqi;
 }
 .allocation-layout .duration-long .duration-clock {
-  font-size: 10cqi;
+  font-size: 11cqi;
+}
+.duration-readout span,
+.readonly-time {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 .allocation-layout .duration-editor {
+  font-size: min(15cqi, 22px);
   padding-bottom: 3px;
 }
 .allocation-layout .duration-pencil {
@@ -877,7 +891,7 @@ function handleDurationKey(event: KeyboardEvent) {
   font-size: 13px;
 }
 .readonly-time {
-  font-size: 20px;
+  font-size: min(13cqi, 20px);
   text-align: center;
   overflow-wrap: anywhere;
 }

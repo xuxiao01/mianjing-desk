@@ -207,16 +207,16 @@ it('时间列用开始日期和开始时间加专注时长，并兼容没有开�
     '—',
   ]);
   expect(rows.map((row) => row.get('.record-detail').text())).toEqual([
-    '12:05:40 – 12:30:44',
-    '15:49:14 – 18:33:58',
-    '23:50:00 – 2026/12/09 00:15:00',
+    '12:05 – 12:30',
+    '15:49 – 18:33',
+    '23:50 – 2026/12/09 00:15',
     '未记录开始时间',
   ]);
   const action = rows[1]!.get('.history-delete');
-  expect(action.attributes('aria-label')).toBe('删除 2026/12/08 15:49:14 – 18:33:58 的学习记录');
+  expect(action.attributes('aria-label')).toBe('删除 2026/12/08 15:49 – 18:33 的学习记录');
   await action.trigger('click');
   expect(document.querySelector('.n-dialog')?.textContent).toContain(
-    '2026/12/08 15:49:14 – 18:33:58 · 专注 164 分钟 44 秒',
+    '2026/12/08 15:49 – 18:33 · 专注 2 小时 45 分钟',
   );
 });
 
@@ -242,6 +242,6 @@ it('账号记录按上海时区显示开始日期和计算出的跨日时间', a
   const wrapper = (page = mountPage());
   await vi.waitFor(() => {
     expect(wrapper.get('.history-date').text()).toBe('2026/12/08');
-    expect(wrapper.get('.record-detail').text()).toBe('23:50:00 – 2026/12/09 00:15:00');
+    expect(wrapper.get('.record-detail').text()).toBe('23:50 – 2026/12/09 00:15');
   });
 });

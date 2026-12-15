@@ -120,28 +120,6 @@ export function focusTrend(
   return [...buckets.values()];
 }
 
-export function focusDurationParts(elapsedMs: number) {
-  const minutes = Math.floor(elapsedMs / minuteMs);
-  const hours = Math.floor(minutes / 60);
-  if (hours) {
-    const remaining = minutes % 60;
-    return remaining
-      ? [
-          { value: hours, unit: '小时' },
-          { value: remaining, unit: '分钟' },
-        ]
-      : [{ value: hours, unit: '小时' }];
-  }
-  if (minutes || !elapsedMs) return [{ value: minutes, unit: '分钟' }];
-  return [{ value: Math.floor(elapsedMs / 1000), unit: '秒' }];
-}
-
-export function formatFocusDuration(elapsedMs: number): string {
-  return focusDurationParts(elapsedMs)
-    .map(({ value, unit }) => `${value} ${unit}`)
-    .join(' ');
-}
-
 // Convert the account's calendar date to a local calendar value for the date picker and chart.
 export function focusCalendarDay(timestamp: number, timeZone?: string): number {
   if (!timeZone) return localDay(timestamp);

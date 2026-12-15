@@ -1,5 +1,5 @@
-import { allocationRows, wholeSecondShares } from './focusAllocation';
-import { formatStudyTime, type FocusRecord } from './focusModel';
+import { allocationPortions, minuteShares } from './focusAllocation';
+import type { FocusRecord } from './focusModel';
 import { focusRecordTime, type FocusRange } from './focusStats';
 import type { FocusTask } from './focusTasks';
 
@@ -23,7 +23,8 @@ interface TaskGroup extends TaskAmount {
 export interface FocusTaskStat {
   key: string;
   title: string;
-  seconds: number;
+  elapsedMs: number;
+  displayMinutes: number;
 }
 
 export interface FocusTaskStatGroup extends FocusTaskStat {
@@ -34,7 +35,7 @@ const historicalTitle = '历史未分项';
 
 function portionsOf(record: FocusRecord): TaskPortion[] {
   return record.allocations?.length
-    ? allocationRows(record).filter(({ elapsedMs }) => elapsedMs > 0)
+    ? allocationPortions(record).filter(({ elapsedMs }) => elapsedMs > 0)
     : [{ task: record.task, elapsedMs: record.elapsedMs }];
 }
 
@@ -193,7 +194,7 @@ export function summarizeTaskFocus(
 
   // Round each disjoint amount once so expanded rows and the overall total agree.
   const ordered = [...groups.values()];
-  const seconds = wholeSecondShares(
+  const minutes = minuteShares(
     ordered.flatMap((group) => [
       group.elapsedMs,
       ...[...group.children.values()].map((row) => row.elapsedMs),
@@ -201,24 +202,33 @@ export function summarizeTaskFocus(
   );
   let index = 0;
   const byDuration = (a: FocusTaskStat, b: FocusTaskStat) =>
-    b.seconds - a.seconds || a.title.localeCompare(b.title, 'zh-CN') || a.key.localeCompare(b.key);
+    b.elapsedMs - a.elapsedMs ||
+    a.title.localeCompare(b.title, 'zh-CN') ||
+    a.key.localeCompare(b.key);
   return ordered
     .map((group) => {
-      const directSeconds = seconds[index++]!;
+      const directMinutes = minutes[index++]!;
       const children = [...group.children.values()]
-        .map(({ key, title }) => ({ key, title, seconds: seconds[index++]! }))
+        .map(({ key, title, elapsedMs }) => ({
+          key,
+          title,
+          elapsedMs,
+          displayMinutes: minutes[index++]!,
+        }))
         .sort(byDuration);
-      const total = directSeconds + children.reduce((sum, child) => sum + child.seconds, 0);
+      const elapsedMs = children.reduce((total, child) => total + child.elapsedMs, group.elapsedMs);
+      const displayMinutes = children.reduce(
+        (total, child) => total + child.displayMinutes,
+        directMinutes,
+      );
       if (group.elapsedMs > 0 && (parents.has(group.key) || children.length))
-        children.unshift({ key: 'direct', title: '直接计时', seconds: directSeconds });
-      return { key: group.key, title: group.title, seconds: total, children };
+        children.unshift({
+          key: 'direct',
+          title: '直接计时',
+          elapsedMs: group.elapsedMs,
+          displayMinutes: directMinutes,
+        });
+      return { key: group.key, title: group.title, elapsedMs, displayMinutes, children };
     })
     .sort(byDuration);
-}
-
-export function formatTaskFocusDuration(seconds: number) {
-  const hours = Math.floor(seconds / 3600);
-  const remainder = seconds % 3600;
-  if (!hours) return formatStudyTime(remainder * 1000);
-  return remainder ? `${hours} 小时 ${formatStudyTime(remainder * 1000)}` : `${hours} 小时`;
 }

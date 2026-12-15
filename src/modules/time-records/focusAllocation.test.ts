@@ -5,7 +5,8 @@ import {
   changeFocusShare,
   remainingFocusShare,
   splitByWeight,
-  wholeSecondShares,
+  allocationRows,
+  minuteShares,
 } from './focusAllocation';
 
 it('按选择顺序处理同余数，分配后的毫秒数始终等于实际用时', () => {
@@ -19,10 +20,11 @@ it('按选择顺序处理同余数，分配后的毫秒数始终等于实际用�
   expect(splitByWeight(total, [34, 33, 33]).reduce((sum, value) => sum + value, 0)).toBe(total);
 });
 
-it('展示整秒分配时保留完整秒数，余秒分给小数部分最大的任务', () => {
-  expect(wholeSecondShares([652, 1770, 6895])).toEqual([0, 2, 7]);
-  expect(wholeSecondShares([700, 700, 1_000_000])).toEqual([1, 0, 1000]);
-  expect(wholeSecondShares([0, 999])).toEqual([0, 0]);
+it('按最大余数分配整分钟，合计只取整一次', () => {
+  expect(minuteShares([20_000, 20_000, 20_000])).toEqual([1, 0, 0]);
+  expect(minuteShares([59_999, 0])).toEqual([0, 0]);
+  expect(minuteShares([29_999, 60_001])).toEqual([1, 1]);
+  expect(minuteShares([2_000_000, 2_000_000, 2_000_000])).toEqual([34, 33, 33]);
 });
 
 it('调整后按剩余任务的旧比例重分配，旧比例全为零时重新均分', () => {
@@ -58,4 +60,33 @@ it('撤销补选按未锁定权重退还份额，没有可接收的任务时拒�
   const rows = [40, 20, 10, 30].map((percent, i) => ({ id: String(i), title: String(i), percent }));
   expect(removeFocusShare(rows, '3', ['0', '3'])?.map((row) => row.percent)).toEqual([40, 40, 20]);
   expect(removeFocusShare(rows, '3', ['0', '1', '2'])).toBeNull();
+});
+
+it('结算时按同一个总时长分配分钟，零占比和非零短时分开显示', () => {
+  const record = {
+    id: 'round',
+    mode: 'count-up' as const,
+    openedAt: 0,
+    endedAt: 6944000,
+    elapsedMs: 6944000,
+    status: 'completed' as const,
+    reward: null,
+    allocations: [50, 30, 20, 0].map((percent, i) => ({
+      id: String(i),
+      title: '任务' + i,
+      percent,
+    })),
+  };
+  expect(allocationRows(record).map((row) => row.duration)).toEqual([
+    '58 分钟',
+    '35 分钟',
+    '23 分钟',
+    '0 分钟',
+  ]);
+  expect(allocationRows({ ...record, elapsedMs: 60000 }).map((row) => row.duration)).toEqual([
+    '1 分钟',
+    '不足 1 分钟',
+    '不足 1 分钟',
+    '0 分钟',
+  ]);
 });

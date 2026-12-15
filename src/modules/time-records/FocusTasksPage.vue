@@ -12,7 +12,7 @@ import {
 } from 'naive-ui';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTaskRow from './FocusTaskRow.vue';
-import { formatClock, formatStudyTime, minuteMs } from './focusModel';
+import { formatClock, formatStudyTime } from './focusModel';
 import {
   focusTaskTitleLimit,
   groupFocusChildren,
@@ -78,12 +78,16 @@ const sections = computed(() => [
 const elapsedByTask = computed(() => {
   // Use the same rounding and historical parent attribution as the statistics page.
   const groups = summarizeTaskFocus(records.value, { start: 0, end: Infinity }, tasks.value);
-  const totals = new Map<string, number>();
+  const totals = new Map<string, { elapsedMs: number; displayMinutes: number }>();
   for (const group of groups) {
-    for (const { key, seconds } of [group, ...group.children]) {
+    for (const { key, elapsedMs, displayMinutes } of [group, ...group.children]) {
       if (!key.startsWith('task:')) continue;
       const id = key.slice('task:'.length);
-      totals.set(id, (totals.get(id) ?? 0) + seconds * 1000);
+      const previous = totals.get(id);
+      totals.set(id, {
+        elapsedMs: (previous?.elapsedMs ?? 0) + elapsedMs,
+        displayMinutes: (previous?.displayMinutes ?? 0) + displayMinutes,
+      });
     }
   }
   return totals;
@@ -96,7 +100,7 @@ const roundTaskIds = computed(() => {
 const roundSeconds = computed(() => Math.floor(currentElapsed.value / 1000));
 const roundNote = computed(() => {
   const status = session.value.pending ? '待保存' : running.value ? '专注中' : '已暂停';
-  return `${status} · 本轮 ${formatClock(roundSeconds.value, true)}`;
+  return `${status} · 本轮 ${session.value.pending ? formatStudyTime(currentElapsed.value) : formatClock(roundSeconds.value, true)}`;
 });
 
 onMounted(reloadRecords);
@@ -104,13 +108,8 @@ onBeforeUnmount(() => confirmation?.destroy());
 
 function durationLabel(id: string) {
   if (recordsReadFailed.value || loadingRecords.value) return '—';
-  const elapsedMs = elapsedByTask.value.get(id) ?? 0;
-  if (elapsedMs < 1000) return '0 秒';
-  const hourMs = 60 * minuteMs;
-  const hours = Math.floor(elapsedMs / hourMs);
-  if (!hours) return formatStudyTime(elapsedMs);
-  const remainder = elapsedMs % hourMs;
-  return remainder < 1000 ? `${hours} 小时` : `${hours} 小时 ${formatStudyTime(remainder)}`;
+  const total = elapsedByTask.value.get(id);
+  return formatStudyTime(total?.elapsedMs ?? 0, total?.displayMinutes);
 }
 
 const childrenOf = (id: string) => groups.value.get(id) ?? [];

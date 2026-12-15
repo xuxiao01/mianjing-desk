@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { minuteMs } from './focusModel';
-import { formatFocusDuration, type FocusBucket, type FocusGranularity } from './focusStats';
+import { formatStudyTime, minuteMs } from './focusModel';
+import type { FocusBucket, FocusGranularity } from './focusStats';
 
 const props = defineProps<{
   buckets: FocusBucket[];
@@ -13,18 +13,17 @@ const formats = {
   month: new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long' }),
   day: new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }),
   weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }),
-  decimal: new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }),
 };
 
 const chartConfig = {
   intervals: 4,
   maxLabels: 7,
-  tickUnitsMs: [60 * minuteMs, 15 * minuteMs, 5 * minuteMs, minuteMs, 15_000, 5000, 1000],
+  tickUnitsMs: [60 * minuteMs, 15 * minuteMs, 5 * minuteMs, minuteMs],
 };
 const ticks = computed(() => {
   const maximum = props.buckets.reduce((max, bucket) => Math.max(max, bucket.elapsedMs), 0);
   const target = maximum / chartConfig.intervals;
-  const unit = chartConfig.tickUnitsMs.find((increment) => increment * 2 <= target) ?? 1000;
+  const unit = chartConfig.tickUnitsMs.find((increment) => increment * 2 <= target) ?? minuteMs;
   const step = Math.max(unit, Math.ceil(target / unit) * unit);
   return Array.from(
     { length: chartConfig.intervals + 1 },
@@ -34,10 +33,7 @@ const ticks = computed(() => {
 const labelStep = computed(() => Math.ceil(props.buckets.length / chartConfig.maxLabels));
 
 function axisLabel(elapsedMs: number): string {
-  if (!elapsedMs) return '0';
-  if (elapsedMs < minuteMs) return `${elapsedMs / 1000} 秒`;
-  if (elapsedMs < 60 * minuteMs) return `${formats.decimal.format(elapsedMs / minuteMs)} 分`;
-  return `${formats.decimal.format(elapsedMs / (60 * minuteMs))} 小时`;
+  return elapsedMs ? formatStudyTime(elapsedMs).replace(' 小时', '时').replace(' 分钟', '分') : '0';
 }
 
 function label(timestamp: number): string {
@@ -70,7 +66,7 @@ function fullDate(timestamp: number): string {
           v-for="(bucket, index) in buckets"
           :key="bucket.start"
           class="trend-column"
-          :title="`${fullDate(bucket.start)} · ${formatFocusDuration(bucket.elapsedMs)} · ${bucket.count} 枚番茄`"
+          :title="`${fullDate(bucket.start)} · ${formatStudyTime(bucket.elapsedMs)} · ${bucket.count} 枚番茄`"
         >
           <span
             v-if="bucket.elapsedMs"
@@ -96,7 +92,7 @@ function fullDate(timestamp: number): string {
         <tbody>
           <tr v-for="bucket in buckets" :key="bucket.start">
             <td>{{ fullDate(bucket.start) }}</td>
-            <td>{{ formatFocusDuration(bucket.elapsedMs) }}</td>
+            <td>{{ formatStudyTime(bucket.elapsedMs) }}</td>
             <td>{{ bucket.count }} 枚</td>
           </tr>
         </tbody>

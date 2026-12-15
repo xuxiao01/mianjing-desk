@@ -72,7 +72,7 @@ function allocation() {
   return document.querySelector<HTMLElement>('[aria-labelledby="allocation-heading"]');
 }
 
-function durationField(field: 'minutes' | 'seconds') {
+function durationField(field: 'hours' | 'minutes') {
   return document.querySelector<HTMLInputElement>('#focus-record-' + field)!;
 }
 
@@ -80,7 +80,7 @@ function durationReadout() {
   return document.querySelector<HTMLButtonElement>('.duration-readout')!;
 }
 
-async function setDuration(field: 'minutes' | 'seconds', value: string) {
+async function setDuration(field: 'hours' | 'minutes', value: string) {
   if (!durationField(field)) {
     durationReadout().click();
     await nextTick();
@@ -92,7 +92,7 @@ async function setDuration(field: 'minutes' | 'seconds', value: string) {
 }
 
 async function confirmDuration() {
-  durationField('seconds').dispatchEvent(
+  durationField('minutes').dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
   );
   await flushPromises();
@@ -211,7 +211,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
   await advance(2000);
   await click('结束并记录');
   expect(stored().records).toHaveLength(0);
-  expect(durationReadout().textContent?.trim()).toBe('00:02');
+  expect(durationReadout().textContent?.trim()).toBe('不足 1 分钟');
   await click('保存记录');
   expect(stored().records[0]?.elapsedMs).toBe(2000);
   expect(stored().records[0]?.task).toBeUndefined();
@@ -221,16 +221,19 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
   expect(roundSummary()).toEqual({ title: '复习八股', items: [] });
   await advance(5000);
   await click('结束并记录');
-  await setDuration('seconds', '4');
+  await setDuration('minutes', '4');
   await click('保存记录');
   expect(page!.getComponent(NSelect).props('value')).toBe('fundamentals');
   expect(allocation()).toBeNull();
   expect(stored().records[0]).toMatchObject({
     task: { id: 'fundamentals', title: '复习八股' },
-    elapsedMs: 4000,
+    elapsedMs: 4 * minuteMs,
   });
-  expect(page!.get('.focus-metrics').text()).toContain('6 秒');
-  expect(page!.findAll('.history-duration').map((cell) => cell.text())).toEqual(['4 秒', '2 秒']);
+  expect(page!.get('.focus-metrics').text()).toContain('4 分钟');
+  expect(page!.findAll('.history-duration').map((cell) => cell.text())).toEqual([
+    '4 分钟',
+    '不足 1 分钟',
+  ]);
 
   await select('');
   expect(page!.getComponent(NSelect).props('value')).toBe('');
@@ -244,20 +247,20 @@ it('单任务用时可补长，无效输入不能提交，关闭和刷新保留�
   await advance(2000);
   const endedAt = Date.now();
   await click('结束并记录');
-  for (const invalid of ['', '-1', '1.5', '60', '0']) {
-    await setDuration('seconds', invalid);
+  for (const invalid of ['', '-1', '1.5', '60']) {
+    await setDuration('minutes', invalid);
     expect(button('保存记录').disabled).toBe(true);
-    expect(durationField('seconds').getAttribute('aria-invalid')).toBe('true');
+    expect(durationField('minutes').getAttribute('aria-invalid')).toBe('true');
   }
   await setDuration('minutes', '26');
-  await setDuration('seconds', '0');
+  await setDuration('hours', '0');
   await click('稍后');
   await vi.waitFor(() => expect(durationField('minutes')).toBeNull());
   expect(stored().records).toHaveLength(0);
   page!.unmount();
   await open();
   await click('继续确认');
-  expect(durationReadout().textContent?.trim()).toBe('26:00');
+  expect(durationReadout().textContent?.trim()).toBe('26 分钟');
   await click('保存记录');
   expect(stored().records).toEqual([
     expect.objectContaining({
@@ -276,20 +279,20 @@ it('单任务直接编辑用时，支持撤销和键盘确认', async () => {
   await advance(71_000);
   await click('结束并记录');
   expect(document.querySelector('[aria-label="快速调整用时"]')).toBeNull();
-  expect(durationReadout().textContent?.trim()).toBe('01:11');
-  await setDuration('seconds', '42');
-  durationField('seconds').dispatchEvent(
+  expect(durationReadout().textContent?.trim()).toBe('1 分钟');
+  await setDuration('minutes', '42');
+  durationField('minutes').dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
   );
   await nextTick();
-  expect(durationReadout().textContent?.trim()).toBe('01:11');
-  await setDuration('seconds', '25');
+  expect(durationReadout().textContent?.trim()).toBe('1 分钟');
+  await setDuration('minutes', '25');
   await confirmDuration();
-  expect(durationReadout().textContent?.trim()).toBe('01:25');
+  expect(durationReadout().textContent?.trim()).toBe('25 分钟');
   expect(document.activeElement).toBe(button('保存记录'));
   expect(stored().records).toHaveLength(0);
   await click('保存记录');
-  expect(stored().records[0]?.elapsedMs).toBe(85_000);
+  expect(stored().records[0]?.elapsedMs).toBe(25 * minuteMs);
 });
 
 it('可取消本轮子任务，零项禁止开始，一项仍计入父任务', async () => {
@@ -360,7 +363,7 @@ it('父任务没有待办子任务时直接记录父任务时长', async () => {
   expect(stored().records[0]?.parentTask).toBeUndefined();
 });
 
-it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
+it('不足一分钟显示短时提示，计时记录保留毫秒和半枚番茄', async () => {
   await openAllocation(taskIds, 9317);
   moveSlider(7);
   releaseSlider();
@@ -369,14 +372,14 @@ it('时长显示整秒，计时记录保留毫秒和半枚番茄', async () => {
   await setPercent('fundamentals', '19');
   await nextTick();
 
-  const expectedDurations = ['0 秒', '2 秒', '7 秒'];
-  expect(durationReadout().textContent?.trim()).toBe('00:09');
+  const expectedDurations = ['不足 1 分钟', '不足 1 分钟', '不足 1 分钟'];
+  expect(durationReadout().textContent?.trim()).toBe('不足 1 分钟');
   expect(Array.from(allocation()!.querySelectorAll('.task-time'), (e) => e.textContent)).toEqual(
     expectedDurations,
   );
   await click('保存记录');
-  expect(page!.get('.focus-metrics').text()).toContain('9 秒');
-  expect(page!.get('.history-duration').text()).toBe('9 秒');
+  expect(page!.get('.focus-metrics').text()).toContain('不足 1 分钟');
+  expect(page!.get('.history-duration').text()).toBe('不足 1 分钟');
   expect(page!.get('.record-tomato').text()).toContain('0.5 枚');
   expect(stored().records[0]?.elapsedMs).toBe(9317);
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([7, 19, 74]);
@@ -397,7 +400,7 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   await click('继续');
   await advance(3000);
   await click('结束并记录');
-  expect(durationReadout().textContent?.trim()).toBe('00:10');
+  expect(durationReadout().textContent?.trim()).toBe('不足 1 分钟');
   expect(stored().pending?.allocations?.map(({ percent }) => percent)).toEqual([34, 33, 33]);
   expect(stored().records).toHaveLength(0);
 
@@ -409,10 +412,10 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   lockButton('algorithms').click();
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['algorithms']);
   expect(allocation()?.querySelector('[aria-label="快速调整用时"]')).toBeNull();
-  await setDuration('seconds', '20');
+  await setDuration('minutes', '20');
   await confirmDuration();
-  expect(durationReadout().textContent?.trim()).toBe('00:20');
-  expect(allocation()?.querySelector('.task-time')?.textContent).toBe('12 秒');
+  expect(durationReadout().textContent?.trim()).toBe('20 分钟');
+  expect(allocation()?.querySelector('.task-time')?.textContent).toBe('12 分钟');
   expect(stored().pending?.allocations?.map(({ percent }) => percent)).toEqual([60, 20, 20]);
   await click('稍后');
   expect(stored().allocationDraft?.open).toBe(false);
@@ -434,12 +437,12 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   await flushPromises();
   expect(stored().pending).toBeNull();
   expect(stored().records).toHaveLength(1);
-  expect(stored().records[0]?.elapsedMs).toBe(20_000);
+  expect(stored().records[0]?.elapsedMs).toBe(20 * minuteMs);
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([60, 20, 20]);
   expect(stored().records[0]).not.toHaveProperty('fixedTaskIds');
-  expect(page!.get('.focus-metrics').text()).toContain('20 秒');
+  expect(page!.get('.focus-metrics').text()).toContain('20 分钟');
   expect(page!.get('.focus-metrics').text()).toContain('0.5 枚');
-  expect(page!.get('.history-duration').text()).toBe('20 秒');
+  expect(page!.get('.history-duration').text()).toBe('20 分钟');
   expect(page!.findAll('.focus-history tbody tr')).toHaveLength(1);
 });
 
@@ -472,7 +475,7 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
   await click('保存记录');
   expect(page!.get('.history-duration').text()).toBe('46 分钟');
   expect(stored().records[0]).toMatchObject({ status: 'ended-early', reward: null });
-  expect(page!.get('.focus-metrics').text()).toContain('71 分钟');
+  expect(page!.get('.focus-metrics').text()).toContain('1 小时11 分钟');
   expect(page!.get('.focus-metrics').text()).toContain('1 枚');
 
   await click('开始专注');
@@ -499,7 +502,7 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
   releaseSlider();
   lockButton('algorithms').click();
   await nextTick();
-  await setDuration('seconds', '8');
+  await setDuration('minutes', '8');
   const setItem = Storage.prototype.setItem;
   const failSave = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
     this: Storage,
@@ -521,7 +524,7 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
   await click('继续分配');
   await click('重试保存');
   expect(stored().records).toHaveLength(1);
-  expect(stored().records[0]?.elapsedMs).toBe(8000);
+  expect(stored().records[0]?.elapsedMs).toBe(8 * minuteMs);
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([75, 25]);
 });
 
@@ -724,7 +727,7 @@ it('补选只列同组未完成项，保留锁定、总时长和下轮设置，�
 
 it('单项可连续补选和撤销，未分配时二次确认，撤销后还原单项', async () => {
   await reviewWithOmissions('复习八股', '整理面经');
-  await setDuration('seconds', '10');
+  await setDuration('minutes', '10');
   await confirmDuration();
   await click('补选子任务（2）');
   await pressReview('添加「复习八股」');
@@ -741,9 +744,9 @@ it('单项可连续补选和撤销，未分配时二次确认，撤销后还原�
   await pressReview('撤销补选「复习八股」');
   expect(stored().allocationDraft).toBeUndefined();
   expect(stored().pending?.task).toEqual(testTasks[0]);
-  expect(durationReadout().textContent?.trim()).toBe('01:10');
+  expect(durationReadout().textContent?.trim()).toBe('10 分钟');
   await click('保存记录');
-  expect(stored().records[0].elapsedMs).toBe(70_000);
+  expect(stored().records[0].elapsedMs).toBe(10 * minuteMs);
   expect(stored().records[0].allocations).toBeUndefined();
 });
 
@@ -843,4 +846,46 @@ it('多任务倒计时自然结束保留直接计时的父任务并进入结算'
   await click('保存记录');
   expect(stored().records).toHaveLength(1);
   expect(stored().records[0].reward?.count).toBe(1);
+});
+
+it('进位显示后打开编辑器，未改动时保留毫秒和原始奖励', async () => {
+  await open();
+  await click('开始专注');
+  await advance(24 * minuteMs + 40_321);
+  await click('结束并记录');
+  expect(durationReadout().textContent?.trim()).toBe('25 分钟');
+  durationReadout().click();
+  await nextTick();
+  expect(durationField('hours').value).toBe('00');
+  expect(durationField('minutes').value).toBe('25');
+  await confirmDuration();
+  await click('保存记录');
+  expect(stored().records[0]).toMatchObject({
+    elapsedMs: 24 * minuteMs + 40_321,
+    reward: { count: 0.5 },
+  });
+});
+
+it('保留未编辑的短时记录，只允许修改为至少一分钟，可输入超过一天的用时', async () => {
+  await open();
+  await click('开始专注');
+  await advance(59_999);
+  await click('结束并记录');
+  durationReadout().click();
+  await nextTick();
+  await confirmDuration();
+  await click('保存记录');
+  expect(stored().records[0].elapsedMs).toBe(59_999);
+  await click('开始专注');
+  await advance(59 * minuteMs + 30_000);
+  await click('结束并记录');
+  expect(durationReadout().textContent?.trim()).toBe('1 小时');
+  await setDuration('hours', '0');
+  expect(button('保存记录').disabled).toBe(true);
+  await setDuration('hours', '27');
+  await setDuration('minutes', '13');
+  await confirmDuration();
+  expect(durationReadout().textContent?.trim()).toBe('27 小时 13 分钟');
+  await click('保存记录');
+  expect(stored().records[0].elapsedMs).toBe((27 * 60 + 13) * minuteMs);
 });

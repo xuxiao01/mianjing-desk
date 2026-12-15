@@ -262,3 +262,19 @@ describe('专注计时与学习记录', () => {
     expect(timer.session.value.round).toEqual(round);
   });
 });
+
+it('旧版游客草稿中的秒数与本轮相同时仍保留原始毫秒', async () => {
+  const timer = await openClock();
+  timer.toggle();
+  advance(119999);
+  timer.endRound();
+  const saved = JSON.parse(sessionStorage.getItem(sessionKey)!);
+  sessionStorage.setItem(
+    sessionKey,
+    JSON.stringify({ ...saved, durationDraft: { minutes: '1', seconds: '59', open: false } }),
+  );
+  const restored = await reloadClock();
+  expect(restored.durationDraft.value).toEqual({ hours: '0', minutes: '2', open: false });
+  await restored.retrySave();
+  expect(restored.records.value[0]?.elapsedMs).toBe(119999);
+});

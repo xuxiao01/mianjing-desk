@@ -1,6 +1,8 @@
 import {
+  draftFocusDuration,
   focusModes,
   focusPresets,
+  minuteMs,
   isFocusMinutes,
   isFocusTaskSnapshot,
   tomatoGrades,
@@ -135,13 +137,36 @@ function readAllocationDraft(value: unknown, pending: FocusRecord): FocusAllocat
 function readDurationDraft(
   value: unknown,
   hasAllocations: boolean,
+  elapsedMs: number,
 ): FocusDurationDraft | undefined {
-  const draft = value as Partial<FocusDurationDraft> | null;
-  if (typeof draft?.minutes !== 'string' || typeof draft.seconds !== 'string') return undefined;
+  const draft = value as (Partial<FocusDurationDraft> & { seconds?: unknown }) | null;
+  if (typeof draft?.minutes !== 'string') return undefined;
+  const state = hasAllocations ? {} : { open: draft.open !== false };
+  if (typeof draft.hours === 'string') {
+    return {
+      hours: draft.hours,
+      minutes: draft.minutes,
+      ...state,
+      ...(isMs(draft.legacyElapsedMs) &&
+        draft.legacyElapsedMs >= 1000 && { legacyElapsedMs: draft.legacyElapsedMs }),
+    };
+  }
+  if (typeof draft.seconds !== 'string') return undefined;
+  const oldMs = Number(draft.minutes) * minuteMs + Number(draft.seconds) * 1000;
+  if (
+    !/^\d+$/.test(draft.minutes) ||
+    !/^\d+$/.test(draft.seconds) ||
+    Number(draft.seconds) >= 60 ||
+    !isMs(oldMs) ||
+    oldMs < 1000
+  ) {
+    return { hours: '', minutes: '', ...state };
+  }
+  const unchanged = oldMs === Math.floor(elapsedMs / 1000) * 1000;
   return {
-    minutes: draft.minutes,
-    seconds: draft.seconds,
-    ...(!hasAllocations && { open: draft.open !== false }),
+    ...draftFocusDuration(unchanged ? elapsedMs : oldMs),
+    ...state,
+    ...(!unchanged && { legacyElapsedMs: oldMs }),
   };
 }
 
@@ -192,7 +217,7 @@ export function restoreAccountReview(
     if (saved?.roundId !== pending.id || saved.revision !== revision) return session;
     const rows = saved.allocations;
     const durationDraft = session.durationDraft
-      ? (readDurationDraft(saved.durationDraft, !!rows) ?? session.durationDraft)
+      ? (readDurationDraft(saved.durationDraft, !!rows, pending.elapsedMs) ?? session.durationDraft)
       : undefined;
     if (rows === undefined) return { ...session, durationDraft };
     const record = { ...pending, task: undefined, allocations: rows };
@@ -273,7 +298,11 @@ export function readFocusSession(owner?: number): FocusSession {
           allocationDraft: readAllocationDraft(saved.allocationDraft, pending),
         }),
         ...(pending && {
-          durationDraft: readDurationDraft(saved.durationDraft, !!pending.allocations),
+          durationDraft: readDurationDraft(
+            saved.durationDraft,
+            !!pending.allocations,
+            pending.elapsedMs,
+          ),
           ...(saved.submitted === true && { submitted: true }),
         }),
       };

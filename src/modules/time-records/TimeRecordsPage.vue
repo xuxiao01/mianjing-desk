@@ -6,6 +6,7 @@ import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
 import {
+  focusDurationParts,
   formatStudyTime,
   minuteMs,
   tomatoGrades,
@@ -46,13 +47,8 @@ const today = computed(() => {
     dateFocusRange(todayDate.value),
     statsTimeZone.value,
   );
-  const minutes = Math.floor(elapsedMs / minuteMs);
-  const seconds = Math.floor(elapsedMs / 1000) % 60;
-  const showMinutes = minutes > 0 || seconds === 0;
   return {
-    timeValue: showMinutes ? minutes : seconds,
-    timeUnit: showMinutes ? '分钟' : '秒',
-    extraSeconds: minutes > 0 ? seconds : 0,
+    parts: focusDurationParts(elapsedMs),
     count,
     counts,
   };
@@ -73,7 +69,6 @@ const timeFormat = computed(
       timeZone: statsTimeZone.value,
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
       hourCycle: 'h23',
     }),
 );
@@ -173,8 +168,9 @@ onUnmounted(() => window.clearInterval(dayRefresh));
         <div>
           <dt>专注时长</dt>
           <dd>
-            <strong>{{ today.timeValue }}</strong> {{ today.timeUnit }}
-            <span v-if="today.extraSeconds" class="extra-seconds">{{ today.extraSeconds }} 秒</span>
+            <span v-for="part in today.parts" :key="part.unit" class="today-part">
+              <strong>{{ part.value }}</strong> {{ part.unit }}
+            </span>
           </dd>
         </div>
         <div>
@@ -191,6 +187,7 @@ onUnmounted(() => window.clearInterval(dayRefresh));
           <strong>{{ today.counts[grade] }} 枚</strong>
         </li>
       </ul>
+      <p v-if="!loadingRecords && !readFailed" class="reward-note">番茄按实际计时时长计算。</p>
     </section>
   </div>
 
@@ -224,7 +221,14 @@ onUnmounted(() => window.clearInterval(dayRefresh));
               <span class="history-date">{{ date }}</span>
               <span class="record-detail">{{ detail }}</span>
             </td>
-            <td class="history-duration">{{ formatStudyTime(record.elapsedMs) }}</td>
+            <td class="history-duration">
+              <template
+                v-for="(part, index) in focusDurationParts(record.elapsedMs)"
+                :key="part.unit"
+              >
+                {{ index ? ' ' : '' }}<span>{{ part.value }} {{ part.unit }}</span>
+              </template>
+            </td>
             <td>
               <div v-if="record.reward" class="record-tomato">
                 <TomatoGlyph :grade="record.reward.grade" :half="record.reward.count === 0.5" />
@@ -292,6 +296,9 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   border-radius: var(--radius);
   background: var(--surface);
 }
+.summary-card {
+  container-type: inline-size;
+}
 .summary-card h2,
 .records-card h2 {
   margin: 0;
@@ -301,7 +308,7 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 }
 .focus-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   margin: 22px 0 16px;
   padding: 6px 0;
 }
@@ -327,9 +334,18 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   font-size: clamp(28px, 3.2vw, 44px);
   line-height: 1;
 }
-.extra-seconds {
-  display: block;
-  margin-top: 4px;
+.today-part {
+  display: inline-block;
+  white-space: nowrap;
+}
+.today-part + .today-part {
+  margin-inline-start: 6px;
+}
+.focus-metrics .today-part strong {
+  font-size: clamp(22px, 7.6cqi, 44px);
+}
+.reward-note {
+  margin: 6px 0 0;
   color: var(--muted);
   font-size: 12px;
 }
@@ -402,6 +418,9 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 .history-duration {
   font-variant-numeric: tabular-nums;
 }
+.history-duration span {
+  display: inline-block;
+}
 .history-date,
 .record-detail {
   display: block;
@@ -451,23 +470,31 @@ onUnmounted(() => window.clearInterval(dayRefresh));
     font-size: 12px;
   }
   .history-time-col {
-    width: 36%;
+    width: 33%;
   }
   .history-duration-col {
-    width: 26%;
+    width: 24%;
   }
   .history-action-col {
-    width: 56px;
+    width: 50px;
   }
   .focus-history th,
   .focus-history td {
-    padding: 8px 5px;
+    padding: 8px 3px;
   }
   .history-delete {
     min-height: 44px;
   }
+  .record-tomato {
+    gap: 4px;
+  }
   .record-tomato .tomato-glyph {
     font-size: 16px;
+  }
+}
+@media (max-width: 360px) {
+  .record-tomato .tomato-glyph {
+    display: none;
   }
 }
 </style>

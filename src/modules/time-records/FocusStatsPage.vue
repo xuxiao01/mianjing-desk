@@ -7,15 +7,19 @@ import FocusPeriodPicker from './FocusPeriodPicker.vue';
 import FocusStatsTrend from './FocusStatsTrend.vue';
 import FocusTaskStats from './FocusTaskStats.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
-import { minuteMs, tomatoGrades, tomatoLabels } from './focusModel';
+import {
+  focusDurationParts,
+  formatStudyTime,
+  minuteMs,
+  tomatoGrades,
+  tomatoLabels,
+} from './focusModel';
 import {
   calendarFocusRange,
   dateFocusGranularity,
   dateFocusRange,
-  focusDurationParts,
   focusCalendarDay,
   focusTrend,
-  formatFocusDuration,
   shiftLocalDay,
   summarizeFocus,
   type FocusRange,
@@ -181,7 +185,7 @@ function selectPeriod(next: FocusStatsSelection) {
             <dl class="period-totals">
               <div>
                 <dt>专注时长</dt>
-                <dd>{{ formatFocusDuration(selected.elapsedMs) }}</dd>
+                <dd>{{ formatStudyTime(selected.elapsedMs) }}</dd>
               </div>
               <div>
                 <dt>番茄收获</dt>

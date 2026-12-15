@@ -1,4 +1,4 @@
-import { formatStudyTime, type FocusRecord } from './focusModel';
+import { formatStudyTime, roundedMinutes, type FocusRecord } from './focusModel';
 
 /** Distribute whole units by weight, resolving equal remainders in selection order. */
 export function splitByWeight(total: number, weights: readonly number[]) {
@@ -21,27 +21,32 @@ export function splitByWeight(total: number, weights: readonly number[]) {
   return result;
 }
 
-export function wholeSecondShares(portionsMs: readonly number[]) {
-  const remainders = portionsMs.map((ms) => ms % 1000);
-  const remainingSeconds = Math.floor(remainders.reduce((sum, ms) => sum + ms, 0) / 1000);
-  const extras = splitByWeight(remainingSeconds, remainders);
-  return portionsMs.map((ms, index) => Math.floor(ms / 1000) + extras[index]);
+// Round the total once, then apportion that many whole minutes by largest remainder.
+export function minuteShares(portionsMs: readonly number[]) {
+  return splitByWeight(roundedMinutes(portionsMs.reduce((sum, ms) => sum + ms, 0)), portionsMs);
 }
 
-export function allocationRows(record: FocusRecord) {
+export function allocationPortions(record: FocusRecord) {
   const allocations = record.allocations ?? [];
   const portions = splitByWeight(
     record.elapsedMs,
     allocations.map(({ percent }) => percent),
   );
-  const displaySeconds = wholeSecondShares(portions);
   return allocations.map(({ id, title, percent, parentTask }, index) => ({
     ...(parentTask && { parentTask }),
-    displaySeconds: displaySeconds[index],
     task: { id, title },
     percent,
     elapsedMs: portions[index],
-    duration: formatStudyTime(displaySeconds[index] * 1000),
+  }));
+}
+
+export function allocationRows(record: FocusRecord) {
+  const rows = allocationPortions(record);
+  const minutes = minuteShares(rows.map((row) => row.elapsedMs));
+  return rows.map((row, index) => ({
+    ...row,
+    displayMinutes: minutes[index],
+    duration: formatStudyTime(row.elapsedMs, minutes[index]),
   }));
 }
 

@@ -361,7 +361,7 @@ function setReviewOpen(open: boolean) {
   }
 }
 
-function setReviewDuration(values: Partial<Pick<FocusDurationDraft, 'minutes' | 'seconds'>>) {
+function setReviewDuration(values: Partial<Pick<FocusDurationDraft, 'hours' | 'minutes'>>) {
   if (!durationDraft.value || reviewLocked.value) return;
   updateSession({ durationDraft: { ...durationDraft.value, ...values } });
 }
