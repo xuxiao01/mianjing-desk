@@ -152,3 +152,9 @@ export function formatStudyTime(ms: number, minutes = roundedMinutes(ms)) {
     .map(({ value, unit }) => `${value} ${unit}`)
     .join(' ');
 }
+
+export function formatFocusPercent(percent: number) {
+  if (percent > 0 && percent < 0.05) return '<0.1%';
+  if (percent < 100 && percent >= 99.95) return '>99.9%';
+  return Math.round(percent * 10) / 10 + '%';
+}

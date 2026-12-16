@@ -1,30 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { NButton } from 'naive-ui';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { NButton, NSelect } from 'naive-ui';
 import { ArrowLeft } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusPeriodPicker from './FocusPeriodPicker.vue';
-import FocusStatsTrend from './FocusStatsTrend.vue';
+import { personalScope } from '@/modules/personal/access';
 import FocusTaskStats from './FocusTaskStats.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
-import {
-  focusDurationParts,
-  formatStudyTime,
-  minuteMs,
-  tomatoGrades,
-  tomatoLabels,
-} from './focusModel';
+import { focusDurationParts, minuteMs, tomatoGrades, tomatoLabels } from './focusModel';
 import {
   calendarFocusRange,
-  dateFocusGranularity,
   dateFocusRange,
   focusCalendarDay,
-  focusTrend,
   shiftLocalDay,
   summarizeFocus,
   type FocusRange,
 } from './focusStats';
 import {
+  readFocusStatsParent,
+  saveFocusStatsParent,
   readFocusStatsSelection,
   saveFocusStatsSelection,
   type FocusStatsSelection,
@@ -40,6 +34,7 @@ const statsConfig = {
   periods: [
     { value: 'today', label: '今日' },
     { value: 'week', label: '本周' },
+    { value: 'lastWeek', label: '上周' },
     { value: 'month', label: '本月' },
     { value: 'year', label: '本年' },
   ],
@@ -61,23 +56,48 @@ const range = computed(() => {
   const current = selection.value;
   if (current.period === 'date') return dateFocusRange(...current.dates);
   if (current.period === 'today') return dateFocusRange(today.value);
+  if (current.period === 'lastWeek') return calendarFocusRange(today.value, 'week', -1);
   return calendarFocusRange(today.value, current.period);
-});
-const granularity = computed(() => {
-  if (period.value === 'year') return 'month';
-  return period.value === 'date' ? dateFocusGranularity(range.value) : 'day';
 });
 const weekly = computed(() =>
   summarizeFocus(records.value, weeklyRange.value, statsTimeZone.value),
 );
 const weeklyTime = computed(() => focusDurationParts(weekly.value.elapsedMs));
-const selected = computed(() => summarizeFocus(records.value, range.value, statsTimeZone.value));
-const buckets = computed(() =>
-  focusTrend(records.value, range.value, granularity.value, statsTimeZone.value),
-);
 const taskGroups = computed(() =>
   summarizeTaskFocus(records.value, range.value, tasks.value, statsTimeZone.value),
 );
+
+const preferredKey = ref<string>();
+watch(
+  personalScope,
+  (scope) => {
+    preferredKey.value = readFocusStatsParent(scope);
+  },
+  { immediate: true },
+);
+
+const parents = computed(() =>
+  taskGroups.value.filter((group) => group.children.some((child) => child.key !== 'direct')),
+);
+const parentOptions = computed(() =>
+  parents.value.map(({ key, title }) => ({
+    label: title,
+    value: key,
+  })),
+);
+// A temporary fallback for this period must not replace the user's choice.
+const activeParent = computed(
+  () => parents.value.find((group) => group.key === preferredKey.value) ?? parents.value[0],
+);
+const childRows = computed(() =>
+  [...(activeParent.value?.children ?? [])].sort((a, b) => b.elapsedMs - a.elapsedMs),
+);
+
+function selectParent(key: string) {
+  if (!parents.value.some((group) => group.key === key)) return;
+  preferredKey.value = key;
+  saveFocusStatsParent(personalScope.value, key);
+}
 
 let dayRefresh: number | undefined;
 onMounted(() => {
@@ -176,45 +196,37 @@ function selectPeriod(next: FocusStatsSelection) {
       </div>
 
       <div class="stats-panels">
-        <section class="stats-card trend-card" aria-labelledby="trend-heading">
+        <section class="stats-card" aria-labelledby="task-stats-heading">
           <header class="stats-header">
-            <h2 id="trend-heading">专注趋势</h2>
+            <h2 id="task-stats-heading">父任务统计</h2>
           </header>
-
-          <div class="period-metrics" aria-label="所选时段汇总">
-            <dl class="period-totals">
-              <div>
-                <dt>专注时长</dt>
-                <dd>{{ formatStudyTime(selected.elapsedMs) }}</dd>
-              </div>
-              <div>
-                <dt>番茄收获</dt>
-                <dd>{{ selected.count }} 枚</dd>
-              </div>
-            </dl>
-            <ul class="period-tomatoes">
-              <li v-for="grade in tomatoGrades" :key="grade">
-                <TomatoGlyph :grade="grade" :half="selected.counts[grade] === 0.5" />
-                <span>{{ tomatoLabels[grade] }}</span>
-                <strong>{{ selected.counts[grade] }}</strong>
-              </li>
-            </ul>
-          </div>
-
-          <FocusStatsTrend
-            v-if="selected.elapsedMs"
-            :buckets="buckets"
-            :granularity="granularity"
-            :show-weekdays="period === 'week'"
+          <FocusTaskStats
+            v-if="taskGroups.length"
+            title="全部任务"
+            :rows="taskGroups"
+            :parents="parents"
+            :selected-key="activeParent?.key"
+            @select="selectParent"
           />
-          <p v-else class="stats-state" role="status">这段时间暂无学习记录</p>
+          <p v-else class="stats-state" role="status">这段时间暂无任务专注记录</p>
         </section>
 
-        <section class="stats-card task-stats-card" aria-labelledby="task-stats-heading">
+        <section class="stats-card" aria-labelledby="child-stats-heading">
           <header class="stats-header">
-            <h2 id="task-stats-heading">任务专注统计</h2>
+            <h2 id="child-stats-heading">子任务统计</h2>
+            <NSelect
+              v-if="activeParent"
+              class="parent-picker"
+              aria-label="选择父任务"
+              size="small"
+              filterable
+              :value="activeParent.key"
+              :options="parentOptions"
+              @update:value="selectParent"
+            />
           </header>
-          <FocusTaskStats :groups="taskGroups" />
+          <FocusTaskStats v-if="activeParent" :title="activeParent.title" :rows="childRows" />
+          <p v-else class="stats-state" role="status">该时段暂无子任务记录</p>
         </section>
       </div>
     </div>
@@ -255,22 +267,17 @@ function selectPeriod(next: FocusStatsSelection) {
   align-items: center;
   margin-top: 18px;
 }
-.weekly-body dl,
-.period-totals {
+.weekly-body dl {
   margin: 0;
 }
-.weekly-body dd,
-.period-totals dd {
+.weekly-body dd {
   margin: 0;
   color: var(--heading);
   font-variant-numeric: tabular-nums;
 }
-.weekly-metrics,
-.period-totals {
+.weekly-metrics {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-}
-.weekly-metrics {
   border-radius: 8px;
   background: var(--surface-2);
 }
@@ -278,12 +285,10 @@ function selectPeriod(next: FocusStatsSelection) {
   min-width: 0;
   padding: clamp(12px, 2vw, 24px);
 }
-.weekly-metrics > div + div,
-.period-totals > div + div {
+.weekly-metrics > div + div {
   border-inline-start: 1px solid var(--line);
 }
-.weekly-metrics dt,
-.period-totals dt {
+.weekly-metrics dt {
   color: var(--muted);
   font-size: 13px;
 }
@@ -332,13 +337,21 @@ function selectPeriod(next: FocusStatsSelection) {
 .stats-panels {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: start;
   gap: 16px;
   margin-top: 16px;
 }
-@container focus-stats (min-width: 960px) {
+.stats-panels .stats-header {
+  min-height: 32px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  box-sizing: content-box;
+}
+.stats-header .parent-picker {
+  width: min(52%, 210px);
+}
+@container focus-stats (min-width: 760px) {
   .stats-panels {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .stats-segments {
@@ -382,52 +395,6 @@ function selectPeriod(next: FocusStatsSelection) {
   gap: 8px 12px;
   min-width: 0;
 }
-.period-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px 20px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.period-totals {
-  min-width: min(270px, 100%);
-  gap: 10px;
-}
-.period-totals > div + div {
-  padding-inline-start: 14px;
-}
-.period-totals dd {
-  margin-top: 2px;
-  font-size: 16px;
-  font-weight: 600;
-}
-.period-tomatoes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 0;
-  padding: 0;
-  color: var(--muted);
-  font-size: 12px;
-  list-style: none;
-}
-.period-tomatoes li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.period-tomatoes .tomato-glyph {
-  font-size: 16px;
-}
-.period-tomatoes strong {
-  font-variant-numeric: tabular-nums;
-  color: var(--heading);
-}
 .stats-state {
   margin: 0;
   padding: 28px 8px;
@@ -445,9 +412,6 @@ function selectPeriod(next: FocusStatsSelection) {
   }
   .weekly-tomatoes > div {
     padding-block: 4px;
-  }
-  .period-metrics {
-    padding-inline: 0;
   }
   .stats-segments button {
     min-height: 38px;

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue';
+import { formatFocusPercent } from './focusModel';
 
 const props = defineProps<{
   rows: readonly { task: { id: string; title: string }; percent: number; color: string }[];
-  activeId: string;
+  activeId?: string;
 }>();
 defineEmits<{ select: [id: string] }>();
 
@@ -84,7 +85,7 @@ const arcs = computed(() => {
 </script>
 
 <template>
-  <div class="allocation-ring">
+  <div class="allocation-ring" :class="{ interactive: activeId !== undefined }">
     <svg viewBox="0 0 260 260" aria-hidden="true">
       <defs>
         <linearGradient
@@ -109,9 +110,9 @@ const arcs = computed(() => {
         class="slice"
         :class="{ active: arc.active }"
         :style="{ color: arc.color }"
-        @click="$emit('select', arc.id)"
+        @click="activeId !== undefined && $emit('select', arc.id)"
       >
-        <title>{{ arc.title }} · {{ arc.percent }}%</title>
+        <title>{{ arc.title }} · {{ formatFocusPercent(arc.percent) }}</title>
         <path v-if="arc.path" :d="arc.path" :fill="'url(#' + arc.gradient + ')'" />
         <circle
           v-else
@@ -139,7 +140,7 @@ svg {
   width: 100%;
   overflow: visible;
 }
-.slice {
+.interactive .slice {
   cursor: pointer;
 }
 .slice.active,

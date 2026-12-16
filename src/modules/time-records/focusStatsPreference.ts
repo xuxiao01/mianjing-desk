@@ -1,6 +1,6 @@
 import type { FocusCalendarPeriod } from './focusStats';
 
-export type FocusStatsShortcut = FocusCalendarPeriod | 'today';
+export type FocusStatsShortcut = FocusCalendarPeriod | 'today' | 'lastWeek';
 export type FocusStatsSelection =
   { period: FocusStatsShortcut } | { period: 'date'; dates: [number, number] };
 
@@ -29,6 +29,7 @@ export function readFocusStatsSelection(latest: number): FocusStatsSelection {
     switch (saved?.period) {
       case 'today':
       case 'week':
+      case 'lastWeek':
       case 'month':
       case 'year':
         return { period: saved.period };
@@ -56,5 +57,26 @@ export function saveFocusStatsSelection(selection: FocusStatsSelection) {
     localStorage.setItem(focusStatsPreferenceKey, JSON.stringify(saved));
   } catch {
     // The current page can still use the selection when storage is unavailable.
+  }
+}
+
+type ParentScope = number | 'local' | null;
+const parentKeyPrefix = 'mianjing.focus-stats-parent.v1.';
+
+export function readFocusStatsParent(scope: ParentScope) {
+  if (scope === null) return;
+  try {
+    return localStorage.getItem(parentKeyPrefix + scope) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveFocusStatsParent(scope: ParentScope, key: string) {
+  if (scope === null) return;
+  try {
+    localStorage.setItem(parentKeyPrefix + scope, key);
+  } catch {
+    // The selected parent is still usable in memory.
   }
 }

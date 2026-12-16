@@ -1,212 +1,114 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
-import { ArrowLeft, ChevronRight } from 'lucide-vue-next';
+import { computed } from 'vue';
+import { Check } from 'lucide-vue-next';
+import FocusAllocationRing from './FocusAllocationRing.vue';
 import { focusTaskColors } from './focusTaskColors';
-import type { FocusTaskStatGroup } from './focusTaskStats';
-import { formatStudyTime, focusDurationParts } from './focusModel';
+import type { FocusTaskStat } from './focusTaskStats';
+import { formatFocusPercent, formatStudyTime, focusDurationParts } from './focusModel';
 
-const props = defineProps<{ groups: readonly FocusTaskStatGroup[] }>();
-const chartConfig = {
-  colors: focusTaskColors,
-  separatorDegrees: 1.25,
-};
+const props = defineProps<{
+  title: string;
+  rows: readonly FocusTaskStat[];
+  parents?: readonly FocusTaskStat[];
+  selectedKey?: string;
+}>();
+defineEmits<{ select: [key: string] }>();
 
-const selectedKey = ref<string>();
-const backButton = useTemplateRef<HTMLButtonElement>('backButton');
-const taskList = useTemplateRef<HTMLUListElement>('taskList');
-
-function hasBreakdown(group: FocusTaskStatGroup) {
-  return group.children.some((child) => child.key !== 'direct');
-}
-
-const selectedGroup = computed(() =>
-  props.groups.find((group) => group.key === selectedKey.value && hasBreakdown(group)),
-);
-const onlyGroup = computed(() =>
-  props.groups.length === 1 && hasBreakdown(props.groups[0]!) ? props.groups[0] : undefined,
-);
-const activeGroup = computed(() => selectedGroup.value ?? onlyGroup.value);
-
-watch(selectedGroup, (group) => {
-  if (!group) selectedKey.value = undefined;
+const total = computed(() => {
+  // Sum the distributed minutes so the child ring agrees with its parent row.
+  const ms = props.rows.reduce((sum, row) => sum + row.elapsedMs, 0);
+  const minutes = props.rows.reduce((sum, row) => sum + row.displayMinutes, 0);
+  return { label: formatStudyTime(ms, minutes), parts: focusDurationParts(ms, minutes), ms };
 });
-
-const title = computed(() => activeGroup.value?.title ?? '全部任务');
-const canGoBack = computed(() => !!selectedGroup.value && props.groups.length > 1);
-const totalMs = computed(
-  () =>
-    activeGroup.value?.elapsedMs ??
-    props.groups.reduce((total, group) => total + group.elapsedMs, 0),
-);
-const totalTime = computed(() => formatStudyTime(totalMs.value, activeGroup.value?.displayMinutes));
-const timeParts = computed(() =>
-  focusDurationParts(totalMs.value, activeGroup.value?.displayMinutes),
-);
-
-const rows = computed(() => {
-  let colorIndex = 0;
-  const entries = activeGroup.value
-    ? activeGroup.value.children.map((row) => ({ ...row, expandable: false }))
-    : props.groups.map((group) => ({ ...group, expandable: hasBreakdown(group) }));
-  return entries.map((row) => ({
-    ...row,
-    color: row.elapsedMs > 0 ? chartConfig.colors[colorIndex++ % chartConfig.colors.length] : null,
+const entries = computed(() => {
+  const selectable = new Set(props.parents?.map((group) => group.key));
+  return props.rows.map((row, index) => ({
+    task: { id: row.key, title: row.title },
+    color: focusTaskColors[index % focusTaskColors.length]!,
+    percent: (row.elapsedMs * 100) / total.value.ms,
+    time: formatStudyTime(row.elapsedMs, row.displayMinutes),
+    selectable: selectable.has(row.key),
   }));
 });
-
-const ringFill = computed(() => {
-  const segments = rows.value.filter((row) => row.color);
-  if (segments.length <= 1) return segments[0]?.color ?? 'var(--surface-2)';
-
-  let elapsed = 0;
-  const stops = segments.flatMap((row) => {
-    const start = (elapsed / totalMs.value) * 360;
-    elapsed += row.elapsedMs;
-    const end = (elapsed / totalMs.value) * 360;
-    const gap = Math.min(chartConfig.separatorDegrees, (end - start) / 8);
-    return [`${row.color} ${start}deg ${end - gap}deg`, `var(--surface) ${end - gap}deg ${end}deg`];
-  });
-  return `conic-gradient(${stops.join(', ')})`;
-});
-
-async function openGroup(key: string) {
-  selectedKey.value = key;
-  await nextTick();
-  backButton.value?.focus({ preventScroll: true });
-}
-
-async function returnToOverview() {
-  const previousKey = selectedKey.value;
-  selectedKey.value = undefined;
-  await nextTick();
-  const buttons = taskList.value?.querySelectorAll('button');
-  Array.from(buttons ?? [])
-    .find((button) => button.dataset.taskKey === previousKey)
-    ?.focus({ preventScroll: true });
-}
 </script>
 
 <template>
-  <p v-if="!groups.length" class="task-stats-empty" role="status">这段时间暂无任务专注记录</p>
-  <div v-else class="task-stats">
-    <button
-      v-if="canGoBack"
-      ref="backButton"
-      class="task-stats-back"
-      type="button"
-      @click="returnToOverview"
-    >
-      <ArrowLeft :size="16" aria-hidden="true" />
-      返回全部任务
-    </button>
-    <div class="task-stats-chart">
-      <div
-        class="task-stats-ring"
-        role="group"
-        :aria-label="`${title} · ${totalTime}`"
-        :style="{ '--ring-fill': ringFill }"
-      >
-        <div class="task-stats-ring-center" aria-hidden="true">
-          <span class="task-stats-ring-title" :title="title">{{ title }}</span>
-          <strong class="task-stats-ring-total">
-            <span v-for="part in timeParts" :key="part.unit">{{ part.value }} {{ part.unit }}</span>
-          </strong>
-        </div>
+  <div class="task-stats">
+    <div class="task-stats-ring" role="group" :aria-label="title + ' · ' + total.label">
+      <FocusAllocationRing :rows="entries" />
+      <div class="task-stats-ring-center" aria-live="polite" aria-atomic="true">
+        <span class="task-stats-ring-title" :title="title">{{ title }}</span>
+        <strong class="task-stats-ring-total">
+          <span v-for="part in total.parts" :key="part.unit">{{ part.value }} {{ part.unit }}</span>
+        </strong>
       </div>
-      <ul ref="taskList" class="task-stats-list" :aria-label="`${title}的计时明细`">
-        <li v-for="row in rows" :key="row.key">
-          <component
-            :is="row.expandable ? 'button' : 'div'"
-            class="task-stats-row"
-            :type="row.expandable ? 'button' : undefined"
-            :data-task-key="row.expandable ? row.key : undefined"
-            @click="row.expandable && openGroup(row.key)"
-          >
-            <span
-              class="task-stats-swatch"
-              :style="row.color ? { backgroundColor: row.color } : undefined"
-              aria-hidden="true"
-            />
-            <span class="task-stats-name">{{ row.title }}</span>
-            <span class="task-stats-time">{{
-              formatStudyTime(row.elapsedMs, row.displayMinutes)
-            }}</span>
-            <ChevronRight
-              v-if="row.expandable"
-              class="task-stats-chevron"
-              :size="16"
-              aria-hidden="true"
-            />
-          </component>
-        </li>
-      </ul>
     </div>
+    <ul class="task-stats-list" :aria-label="title + '的计时明细'">
+      <li v-for="row in entries" :key="row.task.id">
+        <component
+          :is="row.selectable ? 'button' : 'div'"
+          class="task-stats-row"
+          :type="row.selectable ? 'button' : undefined"
+          :data-task-key="row.task.id"
+          :aria-pressed="row.selectable ? selectedKey === row.task.id : undefined"
+          :style="{ '--task-color': row.color }"
+          @click="row.selectable && $emit('select', row.task.id)"
+        >
+          <span class="task-stats-swatch" aria-hidden="true"></span>
+          <span class="task-stats-name" :title="row.task.title">{{ row.task.title }}</span>
+          <span class="task-stats-share">{{ formatFocusPercent(row.percent) }}</span>
+          <span class="task-stats-time">{{ row.time }}</span>
+          <Check
+            v-if="selectedKey === row.task.id"
+            class="task-stats-check"
+            :size="16"
+            aria-hidden="true"
+          />
+        </component>
+      </li>
+    </ul>
   </div>
 </template>
 
 <style scoped>
 .task-stats {
   container-type: inline-size;
-  margin-block-start: 16px;
-  padding-block-start: 16px;
-  border-block-start: 1px solid var(--line);
-}
-.task-stats-chart {
-  display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(24px, 5cqi, 40px);
-  max-inline-size: 780px;
-  margin-inline: auto;
-  padding-block: 7px 4px;
-}
-.task-stats-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
+  padding-top: 14px;
 }
 .task-stats-ring {
   display: grid;
-  inline-size: 100%;
-  aspect-ratio: 1;
-  margin-inline: auto;
-  padding: 22px;
-  border-radius: 50%;
-  background: var(--ring-fill);
+  place-items: center;
+  width: min(100%, 222px);
+  margin: 0 auto 14px;
+}
+.task-stats-ring > * {
+  grid-area: 1 / 1;
+}
+.task-stats-ring .allocation-ring {
+  width: 100%;
 }
 .task-stats-ring-center {
   display: grid;
-  min-width: 0;
-  place-content: center;
+  width: 57%;
   gap: 4px;
-  padding-inline: 4px;
-  border-radius: 50%;
-  background: var(--surface);
   text-align: center;
+  pointer-events: none;
 }
 .task-stats-ring-title {
-  display: -webkit-box;
   overflow: hidden;
   color: var(--muted);
   font-size: 13px;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .task-stats-ring-total {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0 5px;
+  min-width: 0;
   color: var(--heading);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 650;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
@@ -215,80 +117,87 @@ async function returnToOverview() {
   white-space: nowrap;
 }
 .task-stats-list {
-  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .task-stats-list > li + li {
-  border-block-start: 1px solid var(--line);
+  margin-top: 3px;
 }
 .task-stats-row {
   display: grid;
-  grid-template-columns: 9px minmax(0, 1fr) auto 16px;
+  grid-template-columns: 10px minmax(0, 1fr) auto 9em 16px;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
   min-height: 44px;
-  padding: 8px 6px;
+  padding: 8px 12px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
+  font: inherit;
   font-size: 14px;
+  font-variant-numeric: tabular-nums;
   text-align: start;
 }
 button.task-stats-row {
-  border-radius: 6px;
+  cursor: pointer;
 }
-button.task-stats-row:hover,
-.task-stats-back:hover {
+button.task-stats-row:hover {
   background: var(--surface-2);
+}
+.task-stats-row[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--task-color) 10%, var(--surface));
+}
+.task-stats-check {
+  color: var(--task-color);
 }
 .task-stats-swatch {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
   border-radius: 3px;
-  background: var(--surface-2);
+  background: var(--task-color);
 }
 .task-stats-name {
-  min-width: 0;
   overflow-wrap: anywhere;
+}
+.task-stats-share {
+  color: var(--muted);
+  font-size: 13px;
 }
 .task-stats-time {
   justify-self: end;
   color: var(--heading);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.task-stats-chevron {
-  color: var(--muted);
-}
-.task-stats-empty {
-  margin: 0;
-  padding: 20px 0 4px;
-  color: var(--muted);
-  text-align: center;
-}
-@container (max-width: 560px) {
-  .task-stats-chart {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
+@container (max-width: 385px) {
   .task-stats-ring {
-    inline-size: 158px;
-    padding: 18px;
+    width: min(100%, 196px);
   }
   .task-stats-ring-total {
-    font-size: 15px;
+    font-size: 14px;
   }
-}
-@container (max-width: 350px) {
   .task-stats-row {
-    grid-template-columns: 8px minmax(0, 1fr) auto 14px;
-    gap: 6px;
-    padding-inline: 3px;
+    grid-template-columns: 10px minmax(0, 1fr) auto 16px;
+    gap: 2px 8px;
+    padding-inline: 8px;
+  }
+  .task-stats-share {
+    grid-column: 3;
+    grid-row: 2;
+    text-align: end;
+    font-size: 12px;
+  }
+  .task-stats-time {
+    grid-area: 1 / 3;
     font-size: 13px;
+  }
+  .task-stats-swatch,
+  .task-stats-name,
+  .task-stats-check {
+    grid-row: 1 / 3;
   }
 }
 </style>
