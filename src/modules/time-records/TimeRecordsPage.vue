@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
-import { NButton, NPagination, useDialog, useMessage, type DialogReactive } from 'naive-ui';
+import { NButton, NPagination, useDialog, type DialogReactive } from 'naive-ui';
 import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
+import { personalScope } from '@/modules/personal/access';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
@@ -15,8 +16,10 @@ import {
 } from './focusModel';
 import { dateFocusRange, focusCalendarDay, summarizeFocus } from './focusStats';
 import { useFocusTasks } from './focusTasks';
+import { useFocusMessages } from './useFocusMessages';
 import { useFocusTimer } from './useFocusTimer';
 
+const timer = useFocusTimer();
 const {
   records,
   now,
@@ -26,10 +29,10 @@ const {
   reloadRecords,
   removeRecord,
   wakeClock,
-} = useFocusTimer();
+} = timer;
 const { tasks, readFailed: taskReadFailed, loading: tasksLoading, reloadTasks } = useFocusTasks();
 const dialog = useDialog();
-const message = useMessage();
+const notify = useFocusMessages(timer);
 const recordsHeading = ref<HTMLElement>();
 let confirmation: DialogReactive | undefined;
 let deleting = false;
@@ -96,6 +99,7 @@ const visibleRows = computed(() => {
 
 function confirmRemoval(record: FocusRecord, timeLabel: string, event: MouseEvent) {
   if (confirmation) return;
+  const scope = personalScope.value;
   const trigger = event.currentTarget as HTMLElement;
   confirmation = dialog.warning({
     title: '删除学习记录？',
@@ -103,13 +107,16 @@ function confirmRemoval(record: FocusRecord, timeLabel: string, event: MouseEven
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
+      if (scope !== personalScope.value) return true;
       if (deleting) return false;
       deleting = true;
       try {
         await removeRecord(record.id);
+        if (scope === personalScope.value) notify('success', '已删除专注记录');
         return true;
       } catch {
-        message.error('删除失败，请重试。');
+        if (scope !== personalScope.value) return true;
+        notify('error', '删除失败，请重试。');
         return false;
       } finally {
         deleting = false;
@@ -131,6 +138,7 @@ onMounted(() => {
   wakeClock();
   dayRefresh = window.setInterval(wakeClock, minuteMs);
 });
+watch(personalScope, () => confirmation?.destroy());
 onBeforeUnmount(() => confirmation?.destroy());
 onUnmounted(() => window.clearInterval(dayRefresh));
 </script>

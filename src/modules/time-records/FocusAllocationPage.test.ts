@@ -1,3 +1,6 @@
+import { queryClient } from '@/app/query-client';
+import { personalApi, personalKeys } from '@/modules/personal/api';
+import { focusAccountApi, type AccountFocusSnapshot } from './focusAccount';
 import { identity } from '@/modules/auth/session';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { NDialogProvider, NMessageProvider, NSelect } from 'naive-ui';
@@ -193,6 +196,102 @@ afterEach(() => {
   page = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+function expectNotice(text: string) {
+  const messages = document.querySelectorAll('.n-message__content');
+  expect([...messages].map((message) => message.textContent)).toEqual([text]);
+}
+
+it('开始、暂停和继续只更新同一条提示，结束确认后使用最终时长与奖励', async () => {
+  await open();
+  expect(document.querySelector('.n-message')).toBeNull();
+  await click('开始专注');
+  expectNotice('已开始专注');
+  await advance(3000);
+  await click('暂停');
+  expectNotice('已暂停计时');
+  await click('继续');
+  expectNotice('已继续计时');
+  await click('结束并记录');
+  expectNotice('已继续计时');
+  await click('稍后');
+  expectNotice('本轮专注已保留，可稍后继续确认');
+  await click('继续确认');
+  await setDuration('hours', '1');
+  await setDuration('minutes', '18');
+  await click('保存记录');
+  expectNotice('已记录 1 小时 18 分钟，获得 1 枚金番茄');
+  expect(page!.get('.focus-footer').text()).not.toContain('本轮完成');
+});
+
+it('单任务倒计时到点只提示一次，恢复页面不回放保存结果', async () => {
+  await open();
+  await click('番茄倒计时');
+  expect(document.querySelector('.n-message')).toBeNull();
+  await click('开始专注');
+  await advance(25 * minuteMs);
+  expectNotice('已记录 25 分钟，获得 1 枚普通番茄');
+  page!.unmount();
+  await open();
+  await advance(1000);
+  expect(document.querySelector('.n-message')).toBeNull();
+});
+
+it('账号同步不提示开始，操作失败不误报成功，倒计时等待对应记录到达', async () => {
+  const now = Date.now();
+  const running: AccountFocusSnapshot = {
+    revision: 1,
+    serverNow: now,
+    statsTimeZone: 'Asia/Shanghai',
+    phase: 'running',
+    mode: 'countdown',
+    minutes: 25,
+    selectedTaskId: null,
+    excludedSubtaskIds: [],
+    round: { id: 'remote', elapsedMs: 0, openedAt: now, runningSince: now },
+    pending: null,
+    editableDuration: false,
+  };
+  identity.value = {
+    role: 'admin',
+    user: { id: 75, email: 'timer@example.test', username: 'timer' },
+    isAdmin: true,
+    canEdit: true,
+  };
+  vi.spyOn(personalApi, 'tasks').mockResolvedValue([]);
+  const records = vi.spyOn(personalApi, 'records').mockResolvedValue([]);
+  const status = vi.spyOn(focusAccountApi, 'status').mockResolvedValue(running);
+  vi.spyOn(focusAccountApi, 'send').mockRejectedValue(new Error('计时状态已变化'));
+  await open();
+  await flushPromises();
+  expect(document.querySelector('.n-message')).toBeNull();
+  await click('暂停');
+  expectNotice('计时状态已变化');
+  const endedAt = now + 25 * minuteMs;
+  status.mockResolvedValue({
+    ...running,
+    revision: 2,
+    serverNow: endedAt,
+    phase: 'idle',
+    round: null,
+  });
+  await advance(25 * minuteMs);
+  expectNotice('计时状态已变化');
+  records.mockResolvedValue([
+    {
+      id: 'remote',
+      mode: 'countdown',
+      openedAt: now,
+      endedAt,
+      elapsedMs: 25 * minuteMs,
+      status: 'completed',
+      reward: { grade: 'regular', count: 1 },
+    },
+  ]);
+  await queryClient.invalidateQueries({ queryKey: personalKeys.records(75) });
+  await flushPromises();
+  expectNotice('已记录 25 分钟，获得 1 枚普通番茄');
 });
 
 it('默认单任务，可自由专注或选择一个任务，确认后才生成记录', async () => {
@@ -473,6 +572,7 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
   });
   await setDuration('minutes', '46');
   await click('保存记录');
+  expectNotice('已记录 46 分钟');
   expect(page!.get('.history-duration').text()).toBe('46 分钟');
   expect(stored().records[0]).toMatchObject({ status: 'ended-early', reward: null });
   expect(page!.get('.focus-metrics').text()).toContain('1 小时11 分钟');
@@ -482,11 +582,13 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
   await advance(5000);
   await click('结束本轮');
   await click('稍后');
+  expectNotice('本轮专注已保留，可稍后继续分配');
   await click('放弃本轮');
   await click('保留草稿');
   expect(stored().pending).not.toBeNull();
   await click('放弃本轮');
   await click('放弃本轮', document.querySelector('.n-dialog')!);
+  expectNotice('已放弃本轮专注');
   expect(stored().pending).toBeNull();
   expect(stored().records).toHaveLength(2);
 });
@@ -513,6 +615,7 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
     setItem.call(this, key, value);
   });
   await click('保存记录');
+  expectNotice('保存失败，本轮用时已保留，请重试');
   expect(allocation()?.textContent).toContain('保存失败');
   expect(durationReadout().disabled).toBe(true);
   expect(stored().pending?.allocations?.map(({ percent }) => percent)).toEqual([75, 25]);
@@ -523,6 +626,7 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
   failSave.mockRestore();
   await click('继续分配');
   await click('重试保存');
+  expectNotice('已记录 8 分钟，获得 0.5 枚普通番茄');
   expect(stored().records).toHaveLength(1);
   expect(stored().records[0]?.elapsedMs).toBe(8 * minuteMs);
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([75, 25]);

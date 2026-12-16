@@ -58,6 +58,13 @@ const localReadFailed = ref(false);
 const saving = ref(false);
 const saveError = ref('');
 
+// Only completed actions publish feedback. Restoring a session must stay silent.
+type FocusActionResult =
+  | { type: 'start' | 'pause' | 'resume' | 'discard' | 'defer' }
+  | { type: 'saved'; record: FocusRecord }
+  | { type: 'error'; reason: string };
+const actionResult = shallowRef<FocusActionResult>();
+
 const cloud = computed(() => typeof personalScope.value === 'number');
 const accountStatus = ref<'loading' | 'ready' | 'offline'>('loading');
 const accountBusy = ref(false);
@@ -75,6 +82,7 @@ let accountGeneration = 0;
 
 function resetAccount() {
   accountGeneration++;
+  actionResult.value = undefined;
   activeRead?.abort();
   activeRead = undefined;
   accountSnapshot = undefined;
@@ -158,15 +166,25 @@ async function accountAction(input: FocusAction) {
     applyAccountSnapshot(result.session, input.action === 'finish');
     if (result.record) {
       lastRecord.value = result.record;
+      actionResult.value = { type: 'saved', record: result.record };
       void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
-    } else if (input.action === 'start') {
-      lastRecord.value = null;
+    } else if (
+      input.action === 'start' ||
+      input.action === 'pause' ||
+      input.action === 'resume' ||
+      input.action === 'discard'
+    ) {
+      if (input.action === 'start') lastRecord.value = null;
+      actionResult.value = { type: input.action };
     }
     channel?.postMessage('refresh');
     return true;
   } catch (error) {
     if (generation !== accountGeneration) return false;
     accountMessage.value = error instanceof Error ? error.message : '计时操作失败，请重试';
+    if (input.action !== 'save') {
+      actionResult.value = { type: 'error', reason: accountMessage.value };
+    }
     accountBusy.value = false;
     if (error instanceof ApiError && error.status === 409) await refreshAccount();
     else if (!(error instanceof ApiError) || error.status === 0 || error.status >= 500) {
@@ -294,6 +312,11 @@ function acceptSavedRecord(record: FocusRecord | typeof deletedFocusRecord) {
   if (personalScope.value === 'local') reloadLocalRecords();
 }
 
+function reportSaveFailure(detail = '学习记录保存失败，本轮用时已保留。') {
+  saveError.value = detail;
+  actionResult.value = { type: 'error', reason: '保存失败，本轮用时已保留，请重试' };
+}
+
 async function retrySave() {
   const record = reviewRecord.value;
   const scope = personalScope.value;
@@ -314,10 +337,14 @@ async function retrySave() {
           : { shares: record.allocations?.map(({ percent }) => percent) }),
         ...(additions?.length && { additionalTaskIds: additions }),
       });
-      if (!completed && identity.value === account && session.value.pending?.id === record.id) {
+      if (!completed && identity.value === account) {
+        if (session.value.pending?.id !== record.id) {
+          actionResult.value = { type: 'error', reason: accountMessage.value || '计时状态已变化' };
+          return;
+        }
         if (additions?.length)
           void queryClient.invalidateQueries({ queryKey: personalKeys.tasks(scope) });
-        saveError.value = accountMessage.value || '学习记录保存失败，本轮用时已保留。';
+        reportSaveFailure(accountMessage.value || undefined);
       }
     } finally {
       if (identity.value === account) saving.value = false;
@@ -335,13 +362,16 @@ async function retrySave() {
         })
       ) {
         saveError.value = '补选的子任务已不可用，请撤销后重新选择';
+        actionResult.value = { type: 'error', reason: saveError.value };
         return;
       }
       updateSession({ pending: record, submitted: true });
     }
-    acceptSavedRecord(saveFocusRecord(record));
+    const saved = saveFocusRecord(record);
+    acceptSavedRecord(saved);
+    if (saved !== deletedFocusRecord) actionResult.value = { type: 'saved', record: saved };
   } catch {
-    saveError.value = '学习记录保存失败，本轮用时已保留。';
+    reportSaveFailure();
   }
 }
 
@@ -350,10 +380,12 @@ function discardPending() {
   if (cloud.value) return accountAction({ action: 'discard', roundId: session.value.pending.id });
   clearPending();
   saveError.value = '';
+  actionResult.value = { type: 'discard' };
 }
 
 function setReviewOpen(open: boolean) {
   if (saving.value) return;
+  if (!open && reviewOpen.value) actionResult.value = { type: 'defer' };
   if (allocationDraft.value) {
     updateSession({ allocationDraft: { ...allocationDraft.value, open } });
   } else if (durationDraft.value) {
@@ -707,6 +739,7 @@ function toggle(task?: FocusItem, selected?: FocusItem[], parentTask?: FocusTask
         ...(parentTask && { parentTask: { id: parentTask.id, title: parentTask.title } }),
       },
     });
+    actionResult.value = { type: 'start' };
     return;
   }
 
@@ -719,6 +752,7 @@ function toggle(task?: FocusItem, selected?: FocusItem[], parentTask?: FocusTask
       runningSince: round.runningSince === null ? timestamp : null,
     },
   });
+  actionResult.value = { type: round.runningSince === null ? 'resume' : 'pause' };
 }
 
 function endRound() {
@@ -785,6 +819,7 @@ export function useFocusTimer() {
     saving,
     saveError,
     lastRecord,
+    actionResult,
     setMode,
     setMinutes,
     selectTask,

@@ -77,6 +77,7 @@ it('取消保留记录，删除失败可重试，确认后更新今日统计和�
   write.mockRestore();
   choose('删除');
   await flushPromises();
+  expect(document.querySelector('.n-message__content')?.textContent).toBe('已删除专注记录');
   expect(readFocusRecords()).toEqual([]);
   expect(page.text()).toContain('暂无学习记录');
   expect(today.text()).toContain('0 分钟');

@@ -4,13 +4,7 @@ import { Pause, Play } from 'lucide-vue-next';
 import { NButton, NInputNumber, NSelect, useDialog, type SelectProps } from 'naive-ui';
 import { palette } from '@/styles/palette';
 import FocusRecordDialog from './FocusRecordDialog.vue';
-import {
-  focusModeLabels,
-  focusModes,
-  focusPresets,
-  isFocusMinutes,
-  tomatoLabels,
-} from './focusModel';
+import { focusModeLabels, focusModes, focusPresets, isFocusMinutes } from './focusModel';
 import { groupFocusChildren, type FocusTask } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
@@ -42,7 +36,6 @@ const {
   running,
   time,
   progress,
-  lastRecord,
   saving,
   saveError,
   setMode,
@@ -196,13 +189,6 @@ const clockLabel = computed(() =>
 const primaryLabel = computed(() => {
   if (running.value) return '暂停';
   return session.value.round ? '继续' : '开始专注';
-});
-const resultLabel = computed(() => {
-  const record = lastRecord.value;
-  if (!record) return '';
-  if (!record.reward) return '已记录本轮实际用时';
-  const { count, grade } = record.reward;
-  return `本轮完成，获得 ${count} 枚${tomatoLabels[grade]}`;
 });
 
 function toggleSubtask(id: string) {
@@ -526,8 +512,8 @@ function restoreActionFocus() {
             {{ countdown ? '结束本轮' : '结束并记录' }}
           </NButton>
         </div>
-        <div v-if="resultLabel || saveError" class="focus-footer-status">
-          <p class="focus-status muted" role="status">{{ resultLabel || saveError }}</p>
+        <div v-if="saveError" class="focus-footer-status">
+          <p class="focus-status muted" role="status">{{ saveError }}</p>
         </div>
       </template>
     </div>
