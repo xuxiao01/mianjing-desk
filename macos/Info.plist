@@ -5,13 +5,13 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh-Hans</string>
     <key>CFBundleDisplayName</key>
-    <string>面经台快捷入口</string>
+    <string>X² 快捷入口</string>
     <key>CFBundleExecutable</key>
     <string>MianjingLauncher</string>
     <key>CFBundleIdentifier</key>
     <string>online.xuxiaoapi.mianjing-launcher</string>
     <key>CFBundleName</key>
-    <string>面经台快捷入口</string>
+    <string>X² 快捷入口</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

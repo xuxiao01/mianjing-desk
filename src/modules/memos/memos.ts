@@ -60,11 +60,22 @@ function samples() {
   ];
 }
 
-export function prepareMemo(memo: Memo): Memo {
+export function memoContent(memo: Memo) {
   const lines = memo.mode === 'list' ? memo.lines.filter((line) => line.text.trim()) : memo.lines;
-  if (!lines.some((line) => line.text.trim()))
+  return { title: memo.title.trim(), mode: memo.mode, color: memo.color, lines };
+}
+
+export function prepareMemo(memo: Memo): Memo {
+  const content = memoContent(memo);
+  if (!content.lines.some((line) => line.text.trim()))
     throw new Error(memo.mode === 'text' ? '先写点内容吧' : '至少写一项清单吧');
-  return { ...memo, title: memo.title.trim(), lines, updatedAt: Date.now() };
+  // A later keystroke must not mutate a pending request or an already saved card.
+  return {
+    ...memo,
+    ...content,
+    lines: content.lines.map((line) => ({ ...line })),
+    updatedAt: Date.now(),
+  };
 }
 
 export function reorder(items: Memo[], from: number, to: number) {

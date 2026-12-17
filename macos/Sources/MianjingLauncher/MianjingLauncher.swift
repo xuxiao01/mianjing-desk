@@ -33,8 +33,8 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         case .production: item.autosaveName = "MianjingLauncher"
         }
         item.button?.image = monogram
-        item.button?.toolTip = "面经台快捷入口"
-        item.button?.setAccessibilityLabel("面经台快捷入口")
+        item.button?.toolTip = "X² 快捷入口"
+        item.button?.setAccessibilityLabel("X² 快捷入口")
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
@@ -99,7 +99,7 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         }
         let status = focus.offline ? "账号计时离线" :
             (focus.snapshot?.phase == .paused ? "专注已暂停" : "专注计时中")
-        let label = title.isEmpty ? (focus.offline ? status : "面经台快捷入口") :
+        let label = title.isEmpty ? (focus.offline ? status : "X² 快捷入口") :
             status + " " + String(title.dropFirst(2))
         if button.toolTip != label {
             button.toolTip = label
@@ -205,20 +205,12 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
 
     private func statusImage() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            // Same monogram as the site's favicon, fitted to the menu bar without a background.
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: 2, y: 15))
-            path.line(to: NSPoint(x: 2, y: 3))
-            path.line(to: NSPoint(x: 9, y: 10))
-            path.line(to: NSPoint(x: 16, y: 3))
-            path.line(to: NSPoint(x: 16, y: 15))
-            path.move(to: NSPoint(x: 9, y: 10))
-            path.line(to: NSPoint(x: 9, y: 15))
-            path.lineWidth = 2
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            NSColor.black.setStroke()
-            path.stroke()
+            let mark = NSAttributedString(string: "X²", attributes: [
+                .font: NSFont.systemFont(ofSize: 14, weight: .bold),
+                .foregroundColor: NSColor.black,
+            ])
+            let size = mark.size()
+            mark.draw(at: NSPoint(x: (18 - size.width) / 2, y: (18 - size.height) / 2))
             return true
         }
         image.isTemplate = true

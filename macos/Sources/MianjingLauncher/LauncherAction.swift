@@ -14,10 +14,10 @@ enum LauncherAction: String, CaseIterable {
     var title: String {
         switch self {
         case .timerControl: "开始专注"
-        case .loginTimer: "登录面经台"
+        case .loginTimer: "登录 X²"
         case .logoutTimer: "退出账号"
         case .timeRecords: "打开时间记录"
-        case .questions: "打开面经台"
+        case .questions: "打开 X²"
         case .notebooks: "打开做题本"
         case .quit: "退出"
         }

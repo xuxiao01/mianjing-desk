@@ -178,12 +178,16 @@ function reveal(id: string, target?: number) {
 }
 
 async function save(memo: Memo, original?: Memo) {
+  let saved = memo;
   if (cloud) {
-    await cloud.write(() => (original ? memoApi.edit(original, memo) : memoApi.create(memo)));
+    saved = await cloud.write(() =>
+      original ? memoApi.edit(original, memo) : memoApi.create(memo),
+    );
   } else if (original) {
     commit(items.value.map((item) => (item.id === original.id ? memo : item)));
   } else {
-    commit([{ ...memo, createdAt: memo.updatedAt }, ...items.value]);
+    saved = { ...memo, createdAt: memo.updatedAt };
+    commit([saved, ...items.value]);
   }
   if (!original) {
     query.value = '';
@@ -192,6 +196,7 @@ async function save(memo: Memo, original?: Memo) {
   }
   if (complete(memo) && (!original || !complete(original))) mascot.value?.cheer();
   else if (!original) mascot.value?.jump();
+  return saved;
 }
 
 async function remoteAction<T>(action: () => Promise<T>) {

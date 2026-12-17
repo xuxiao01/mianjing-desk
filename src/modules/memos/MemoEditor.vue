@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { NModal } from 'naive-ui';
-import { Check, ChevronDown, ListTodo, ListChecks, Plus, Type, X } from 'lucide-vue-next';
-import { ApiError } from '@/shared/api/http';
-import { memoApi } from './memoApi';
-import { useUnsavedChanges } from '@/shared/composables/useUnsavedChanges';
-import { prepareMemo, type Memo } from './memos';
+import { ChevronDown, ListTodo, ListChecks, Plus, Type, X } from 'lucide-vue-next';
+import { useMemoSave, type MemoEditorProps } from './useMemoSave';
+import type { Memo } from './memos';
 import MemoTaskPicker from './MemoTaskPicker.vue';
 import MemoColors from './MemoColors.vue';
 
-const props = defineProps<{
-  initial: Memo;
-  editing: boolean;
-  save: (memo: Memo, original?: Memo) => Promise<void>;
-}>();
+const props = defineProps<MemoEditorProps>();
 const emit = defineEmits<{ close: [] }>();
 const draft = ref<Memo>({
   ...props.initial,
@@ -30,23 +24,33 @@ const timestamp = computed(() =>
     hourCycle: 'h23',
   }),
 );
-const error = ref('');
-const saving = ref(false);
-const conflict = ref(false);
-const latest = ref<Memo>();
-const original = JSON.stringify(props.initial);
-const { allowLeave } = useUnsavedChanges(() => JSON.stringify(draft.value) !== original, {
-  isPending: () => saving.value,
-});
+const {
+  error,
+  conflict,
+  latest,
+  saving,
+  saved,
+  finishing,
+  changed,
+  flush,
+  close,
+  discard,
+  submit,
+} = useMemoSave(props, draft, () => emit('close'));
 const editor = ref<HTMLElement>();
 const picking = ref(false);
 const trigger = ref<HTMLButtonElement>();
 const pickedId = ref<string>();
+const composing = ref(false);
+function textChanged() {
+  if (!composing.value) changed(false);
+}
 function dismissPicker(event: Event) {
   if (!(event.target as Element).closest('.memo-task-picker,.task-trigger')) picking.value = false;
 }
 function pickTask(task: { id: string; title: string }) {
   draft.value.title = task.title;
+  changed();
   pickedId.value = task.id;
   picking.value = false;
   editor.value?.querySelector<HTMLInputElement>('.note-title')?.focus();
@@ -91,51 +95,17 @@ function removeLine(index: number) {
   if (draft.value.lines.length === 1) {
     draft.value.lines = [{ text: '', done: false }];
   } else draft.value.lines.splice(index, 1);
+  changed();
   void focusLine(Math.max(0, index - 1));
 }
 function changeMode(mode: Memo['mode']) {
   draft.value.mode = mode;
-  error.value = '';
+  changed();
   if (mode === 'list') void focusLine(0);
   else void nextTick(() => editor.value?.querySelector('textarea')?.focus());
 }
-async function close() {
-  if (!saving.value && (await allowLeave())) emit('close');
-}
-async function submit(copy = false) {
-  if (saving.value || (conflict.value && !copy && !latest.value)) return;
-  saving.value = true;
-  error.value = '';
-  try {
-    const draftMemo = prepareMemo(draft.value);
-    await props.save(
-      draftMemo,
-      props.editing && !copy ? (latest.value ?? props.initial) : undefined,
-    );
-    emit('close');
-  } catch (e) {
-    error.value = (e as Error).message;
-    if (!copy && props.editing && e instanceof ApiError && [404, 409].includes(e.status)) {
-      conflict.value = true;
-      latest.value = undefined;
-      if (e.status === 409) {
-        try {
-          const current = await memoApi.get(props.initial.id);
-          if (current.archivedAt === undefined) latest.value = current;
-        } catch {
-          /* Keep the draft available for a separate save. */
-        }
-      }
-      error.value = latest.value
-        ? '便签已在其他位置更新，请核对最新内容。'
-        : '原便签已不可用，草稿仍可另存。';
-    }
-  } finally {
-    saving.value = false;
-  }
-}
 function key(event: KeyboardEvent) {
-  if (saving.value || event.isComposing || event.keyCode === 229) return;
+  if (finishing.value || event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Escape') {
     event.stopPropagation();
     if (picking.value) {
@@ -147,7 +117,8 @@ function key(event: KeyboardEvent) {
   if (picking.value) return;
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
-    if (!conflict.value) void submit();
+    if (props.editing) void close();
+    else void submit();
     return;
   }
   const input = event.target as HTMLElement;
@@ -171,12 +142,17 @@ function key(event: KeyboardEvent) {
       class="memo-editor"
       role="dialog"
       :aria-busy="saving"
-      :inert="saving"
+      :inert="finishing || undefined"
       aria-modal="true"
       :aria-label="editing ? '编辑便签' : '写一张便签'"
       @pointerdown="dismissPicker"
       @focusin="dismissPicker"
       @keydown="key"
+      @compositionstart="composing = true"
+      @compositionend="
+        composing = false;
+        if (!picking) textChanged();
+      "
     >
       <header>
         <input
@@ -184,7 +160,10 @@ function key(event: KeyboardEvent) {
           class="note-title"
           aria-label="便签标题"
           placeholder="标题（可选）"
-          @input="pickedId = undefined"
+          @input="
+            pickedId = undefined;
+            textChanged();
+          "
         />
         <button
           ref="trigger"
@@ -203,6 +182,7 @@ function key(event: KeyboardEvent) {
         v-model="body"
         aria-label="便签正文"
         placeholder="写下你现在想到的事…"
+        @input="textChanged"
       />
       <div v-else class="lines">
         <div v-for="(line, index) in draft.lines" :key="index" class="line">
@@ -210,6 +190,7 @@ function key(event: KeyboardEvent) {
             v-model="line.done"
             type="checkbox"
             :aria-label="'完成第 ' + (index + 1) + ' 项'"
+            @change="changed()"
           />
           <input
             v-model="line.text"
@@ -217,6 +198,7 @@ function key(event: KeyboardEvent) {
             class="line-text"
             :aria-label="'清单第 ' + (index + 1) + ' 项'"
             placeholder="写一项，回车继续"
+            @input="textChanged"
           />
           <button
             type="button"
@@ -231,8 +213,15 @@ function key(event: KeyboardEvent) {
         </button>
       </div>
 
-      <time v-if="editing" :datetime="created.toISOString()">创建于 {{ timestamp }}</time>
+      <div v-if="editing" class="memo-meta">
+        <time :datetime="created.toISOString()">创建于 {{ timestamp }}</time>
+        <span role="status">{{ saving ? '保存中…' : saved ? '已保存' : '' }}</span>
+      </div>
       <p v-if="error" role="alert">{{ error }}</p>
+      <div v-if="editing && error && !saving" class="memo-recovery">
+        <button v-if="!conflict" type="button" class="retry" @click="flush()">重试</button>
+        <button type="button" @click="discard">放弃修改</button>
+      </div>
       <section v-if="conflict" class="memo-conflict">
         <details v-if="latest" open>
           <summary>账号中的最新内容</summary>
@@ -241,9 +230,12 @@ function key(event: KeyboardEvent) {
             {{ latest.mode === 'list' ? (line.done ? '☑ ' : '☐ ') : '' }}{{ line.text }}
           </div>
         </details>
-        <button type="button" @click="submit(true)">另存为新便签</button>
+        <div class="memo-recovery">
+          <button v-if="latest" type="button" @click="submit()">确认覆盖</button>
+          <button type="button" @click="submit(true)">另存为新便签</button>
+        </div>
       </section>
-      <footer>
+      <footer :class="{ editing }">
         <div class="modes">
           <button type="button" :aria-pressed="draft.mode === 'list'" @click="changeMode('list')">
             <ListChecks :size="17" />清单
@@ -252,18 +244,22 @@ function key(event: KeyboardEvent) {
             <Type :size="16" />文字
           </button>
         </div>
-        <MemoColors :color="draft.color" @pick="draft.color = $event" />
+        <MemoColors
+          :color="draft.color"
+          @pick="
+            draft.color = $event;
+            changed();
+          "
+        />
         <button
-          v-if="!conflict || latest"
+          v-if="!editing"
           class="save"
           type="button"
           :disabled="saving"
           title="⌘ / Ctrl + Enter"
           @click="submit()"
         >
-          <Check v-if="editing" :size="16" />{{
-            saving ? '保存中…' : conflict ? '确认覆盖' : editing ? '保存' : '贴上去'
-          }}
+          {{ saving ? '保存中…' : '贴上去' }}
         </button>
       </footer>
     </div>
@@ -283,7 +279,13 @@ function key(event: KeyboardEvent) {
   border-radius: 8px;
   white-space: pre-wrap;
 }
-.memo-conflict button {
+.memo-recovery {
+  display: flex;
+  gap: 16px;
+  color: #574529;
+  font-size: 13px;
+}
+.memo-recovery button {
   text-decoration: underline;
   padding: 8px 0;
 }
@@ -382,7 +384,11 @@ textarea,
   color: #302b26c7;
   padding-left: 1px;
 }
-time {
+.memo-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
   color: #787672;
   font-size: 12px;
@@ -450,7 +456,7 @@ p {
     row-gap: 12px;
     padding-top: 12px;
   }
-  footer .swatches {
+  footer:not(.editing) .swatches {
     order: -1;
     width: 100%;
   }
@@ -458,6 +464,9 @@ p {
     gap: 2px;
   }
 
+  footer.editing .swatches {
+    margin-left: auto;
+  }
   .save {
     padding: 0 12px;
   }

@@ -466,7 +466,6 @@ it('不足一分钟显示短时提示，计时记录保留毫秒和半枚番茄'
   await openAllocation(taskIds, 9317);
   moveSlider(7);
   releaseSlider();
-  lockButton('algorithms').click();
   await nextTick();
   await setPercent('fundamentals', '19');
   await nextTick();
@@ -508,8 +507,10 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   expect(stored().pending?.allocations?.map(({ percent }) => percent)).toEqual([60, 20, 20]);
   expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
   releaseSlider();
-  lockButton('algorithms').click();
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['algorithms']);
+  await nextTick();
+  expect(pick('algorithms').getAttribute('aria-pressed')).toBe('true');
+  expect(slider().disabled).toBe(true);
   expect(allocation()?.querySelector('[aria-label="快速调整用时"]')).toBeNull();
   await setDuration('minutes', '20');
   await confirmDuration();
@@ -602,7 +603,6 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
   await click('结束并记录');
   moveSlider(75);
   releaseSlider();
-  lockButton('algorithms').click();
   await nextTick();
   await setDuration('minutes', '8');
   const setItem = Storage.prototype.setItem;
@@ -632,7 +632,7 @@ it('本地写入失败时保留分配，重试成功后才计入累计', async (
   expect(stored().records[0]?.allocations?.map(({ percent }) => percent)).toEqual([75, 25]);
 });
 
-it('环形图联动列表和唯一滑条，键盘或拖动均不自动锁定，手动锁定后自动补足', async () => {
+it('滑块松手锁定当前任务，键盘连续调整到回车才锁定，最后一项自动补足', async () => {
   await openAllocation();
   expect(allocation()?.querySelectorAll('input[type=range]')).toHaveLength(1);
   const arcs = allocation()!.querySelectorAll('.allocation-ring .slice');
@@ -642,12 +642,13 @@ it('环形图联动列表和唯一滑条，键盘或拖动均不自动锁定，�
   await nextTick();
   expect(pick('interviews').getAttribute('aria-pressed')).toBe('true');
   expect(arcs[2].classList.contains('active')).toBe(true);
+  moveSlider(25);
   moveSlider(30);
-  releaseSlider();
   await nextTick();
   expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
-  lockButton('interviews').click();
+  releaseSlider();
   await nextTick();
+  expect(lockButton('interviews').getAttribute('aria-pressed')).toBe('true');
   expect(percent('interviews').disabled).toBe(true);
   expect(slider().disabled).toBe(true);
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews']);
@@ -665,8 +666,7 @@ it('环形图联动列表和唯一滑条，键盘或拖动均不自动锁定，�
   }
   slider().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(shares()).toEqual([20, 50, 30]);
-  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews']);
-  lockButton('fundamentals').click();
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews', 'fundamentals']);
   await nextTick();
   pick('algorithms').click();
   await nextTick();
@@ -679,6 +679,24 @@ it('环形图联动列表和唯一滑条，键盘或拖动均不自动锁定，�
   expect(slider().max).toBe('50');
   await click('均分剩余');
   expect(shares()).toEqual([25, 50, 25]);
+});
+
+it('取消拖动或切换任务后，延迟到达的滑块事件不会锁定其他任务', async () => {
+  await openAllocation();
+  const input = slider();
+  input.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+  moveSlider(55);
+  input.dispatchEvent(new PointerEvent('pointercancel', { pointerType: 'touch' }));
+  releaseSlider();
+  await nextTick();
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
+
+  moveSlider(45);
+  pick('interviews').click();
+  await nextTick();
+  releaseSlider();
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
+  expect(slider().disabled).toBe(false);
 });
 
 it('输入百分比可确认、撤销、回退和限制上限，锁定项不被一键分配覆盖', async () => {
@@ -731,6 +749,7 @@ it('触摸拖动经过 100% 不丢失原有权重，单色整环可通过列表�
   releaseSlider();
   await nextTick();
   expect(shares()).toEqual(before);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
   await click('全部分给此项');
   expect(shares()).toEqual([100, 0, 0]);
   expect(percent('interviews').disabled).toBe(false);
@@ -742,7 +761,7 @@ it('触摸拖动经过 100% 不丢失原有权重，单色整环可通过列表�
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['fundamentals']);
 });
 
-it('恢复未包含父任务和锁定字段的旧草稿，并在键盘焦点移开时保持可调', async () => {
+it('恢复旧草稿后键盘调至 0%，移开焦点自动锁定，解锁后可重新调整', async () => {
   await openAllocation(taskIds.slice(0, 2));
   const old = stored();
   delete old.allocationDraft;
@@ -769,7 +788,11 @@ it('恢复未包含父任务和锁定字段的旧草稿，并在键盘焦点移�
   button('稍后').focus();
   await nextTick();
   expect(stored().pending?.allocations?.map(({ percent }) => percent)).toEqual([0, 100]);
-  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['algorithms']);
+  expect(percent('fundamentals').disabled).toBe(true);
+  lockButton('algorithms').click();
+  await nextTick();
+  expect(slider().disabled).toBe(false);
   expect(percent('fundamentals').disabled).toBe(false);
 });
 
@@ -807,7 +830,6 @@ it('补选只列同组未完成项，保留锁定、总时长和下轮设置，�
   await reviewWithOmissions('整理面经');
   moveSlider(60);
   releaseSlider();
-  lockButton('algorithms').click();
   await click('补选子任务（1）');
   await pressReview('添加「整理面经」');
   expect(stored().pending?.allocations?.map((r) => r.percent)).toEqual([60, 40, 0]);
@@ -858,7 +880,6 @@ it('允许确认零比例补选，已有的 100% 锁定不会被自动解锁', a
   await reviewWithOmissions('整理面经');
   moveSlider(100);
   releaseSlider();
-  lockButton('algorithms').click();
   await click('补选子任务（1）');
   await pressReview('添加「整理面经」');
   expect(allocation()?.textContent).toContain('请先解锁');
@@ -919,8 +940,12 @@ it('多任务独立记忆，分组全选、补选、刷新和保存仍对应原�
   expect(stored().allocationDraft?.addedTaskIds).toEqual(['fundamentals']);
   await setPercent('fundamentals', '20');
   const headers = allocation()!.querySelectorAll('.allocation-group');
-  expect(headers[0].textContent).toContain('60%');
-  expect(headers[1].textContent).toContain('40%');
+  expect(Array.from(headers, (header) => header.querySelector('span')?.textContent)).toEqual([
+    '60%',
+    '40%',
+  ]);
+  expect(allocation()?.querySelectorAll('.task-time')).toHaveLength(3);
+  expect(durationReadout().textContent?.trim()).toBe('1 分钟');
   await click('保存记录');
   expect(stored().records).toHaveLength(1);
   expect(

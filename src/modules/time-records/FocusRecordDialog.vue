@@ -68,8 +68,6 @@ const groups = computed(() => {
     {
       title?: string;
       percent: number;
-      elapsedMs: number;
-      displayMinutes: number;
       entries: { row: Row; index: number }[];
     }
   >();
@@ -79,15 +77,11 @@ const groups = computed(() => {
       result.set(key, {
         title: row.parentTask?.title,
         percent: 0,
-        elapsedMs: 0,
-        displayMinutes: 0,
         entries: [],
       });
     const group = result.get(key)!;
     group.entries.push({ row, index });
     group.percent += row.percent;
-    group.elapsedMs += row.elapsedMs;
-    group.displayMinutes += row.displayMinutes;
   });
   return result;
 });
@@ -134,7 +128,7 @@ const emptyAdditions = computed(() =>
 watch([reviewOpen, () => session.value.pending?.id], () => {
   selectedId.value = undefined;
   percentEdit.value = null;
-  finishSlider();
+  resetSlider();
   expanded.value = false;
   confirmingZero.value = false;
 });
@@ -143,7 +137,7 @@ watch(rows, () => {
 });
 
 async function supplement(task: FocusTask) {
-  finishSlider();
+  resetSlider();
   addReviewTask(task);
   selectedId.value = task.id;
   if (!candidates.value.length) expanded.value = false;
@@ -155,7 +149,7 @@ async function supplement(task: FocusTask) {
 }
 
 function undoSupplement(id: string) {
-  finishSlider();
+  resetSlider();
   removeReviewTask(id);
   if (!added.value.has(id)) {
     if (selectedId.value === id) selectedId.value = undefined;
@@ -190,10 +184,10 @@ const durationSize = computed(() => {
   return length > 12 ? 'long' : length > 6 ? 'medium' : 'short';
 });
 const percentEdit = ref<{ id: string; value: string } | null>(null);
-let sliderWeights: number[] | undefined;
+let sliderEdit: { id: string; weights: number[]; keyboard: boolean } | undefined;
 
 function selectTask(id: string, reveal = false) {
-  finishSlider();
+  resetSlider();
   selectedId.value = id;
   if (reveal) focusAllocationControl('pick-' + id);
 }
@@ -261,43 +255,83 @@ function adjustZero() {
   if (fixed) focusAllocationControl('lock-allocation-' + fixed.task.id);
 }
 
-function finishSlider() {
-  sliderWeights = undefined;
+function resetSlider() {
+  sliderEdit = undefined;
+}
+
+function beginSlider(keyboard: boolean) {
+  // Reuse the initial weights even if a drag passes through 100%.
+  sliderEdit ??= {
+    id: active.value.task.id,
+    weights: rows.value.map((row) => row.percent),
+    keyboard,
+  };
+  return sliderEdit;
 }
 
 function changeSlider(event: Event) {
-  // Use the same weights for the entire drag, including a detour through 100%.
-  sliderWeights ??= rows.value.map((row) => row.percent);
+  const edit = beginSlider(false);
   changePercent(
     activeIndex.value,
     (event.currentTarget as HTMLInputElement).valueAsNumber,
-    sliderWeights,
+    edit.weights,
   );
 }
 
+function commitSlider() {
+  const edit = sliderEdit;
+  resetSlider();
+  const index = activeIndex.value;
+  if (!edit || active.value?.task.id !== edit.id || active.value.percent === edit.weights[index])
+    return;
+  // Keep the just-locked row selected even when it was the default selection.
+  if (fixShare(index)) selectedId.value = edit.id;
+}
+
+function sliderKeydown(event: KeyboardEvent) {
+  // Native range inputs fire change after every key, including key repeats.
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    commitSlider();
+  } else if (
+    [
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'Home',
+      'End',
+      'PageUp',
+      'PageDown',
+    ].includes(event.key)
+  ) {
+    beginSlider(true);
+  }
+}
+
 function assignRemaining() {
-  finishSlider();
+  resetSlider();
   changePercent(activeIndex.value, remainingShare.value);
 }
 
 function updateReviewOpen(open: boolean) {
   if (!open) {
     commitPercent();
-    finishSlider();
+    resetSlider();
     editStart.value = null;
   }
   setReviewOpen(open);
 }
 
 function averageRemaining() {
-  finishSlider();
+  resetSlider();
   averagePercentages();
 }
 
 async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
   commitPercent();
-  finishSlider();
+  resetSlider();
   editStart.value = null;
   if (!allowZero && emptyAdditions.value.length && !session.value.submitted) {
     confirmingZero.value = true;
@@ -474,12 +508,7 @@ function handleDurationKey(event: KeyboardEvent) {
                 <template v-for="[key, group] in groups" :key="key">
                   <div v-if="group.title" class="allocation-group">
                     <strong>{{ group.title }}</strong>
-                    <span
-                      >{{ group.percent }}% ·
-                      {{
-                        reviewRecord ? formatStudyTime(group.elapsedMs, group.displayMinutes) : '—'
-                      }}</span
-                    >
+                    <span>{{ group.percent }}%</span>
                   </div>
                   <div
                     v-for="{ row, index } in group.entries"
@@ -605,12 +634,12 @@ function handleDurationKey(event: KeyboardEvent) {
                   :aria-valuetext="
                     active.percent + '%' + (reviewRecord ? '，' + active.duration : '')
                   "
-                  @pointerdown="finishSlider"
-                  @pointercancel="finishSlider"
+                  @pointerdown="resetSlider"
+                  @pointercancel="resetSlider"
                   @input="changeSlider"
-                  @change="finishSlider"
-                  @blur="finishSlider"
-                  @keydown.enter.prevent="finishSlider"
+                  @change="!sliderEdit?.keyboard && commitSlider()"
+                  @blur="sliderEdit?.keyboard && commitSlider()"
+                  @keydown="sliderKeydown"
                 />
               </div>
             </div>
@@ -920,6 +949,7 @@ function handleDurationKey(event: KeyboardEvent) {
   border-top: 1px solid var(--line);
 }
 .allocation-group span {
+  white-space: nowrap;
   text-align: right;
   color: var(--muted);
   font-size: 12px;

@@ -19,7 +19,10 @@ async function openBoard(memos: Memo[] = [], scope: 'local' | number = 'local') 
   localStorage.setItem(memoKey(scope), JSON.stringify(memos));
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/memos', component: MemoBoard, props: { scope } }],
+    routes: [
+      { path: '/memos', component: MemoBoard, props: { scope } },
+      { path: '/other', component: { render: () => null } },
+    ],
   });
   await router.push('/memos');
   const wrapper = mount(NDialogProvider, {
@@ -150,11 +153,13 @@ it('账号编辑时按需读取任务，失败时仍能手写标题并保留原�
     await vi.waitFor(() => expect(wrapper.find('.task-choice').exists()).toBe(true));
     await wrapper.get('.task-choice').trigger('click');
     expect(wrapper.get<HTMLInputElement>('.note-title').element.value).toBe('简历优化');
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit.mock.calls[0][1].title).toBe('简历优化');
     await wrapper.get('.note-title').setValue('手写标题');
-    await wrapper.get('.save').trigger('click');
-    await vi.waitFor(() => expect(edit).toHaveBeenCalledOnce());
+    await wrapper.get('[aria-label="关闭便签"]').trigger('click');
+    await vi.waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
     expect(edit.mock.calls[0][0]).toEqual(remote);
-    expect(edit.mock.calls[0][1]).toMatchObject({
+    expect(edit.mock.calls[1][1]).toMatchObject({
       title: '手写标题',
       lines: [{ text: '保留正文', done: false }],
     });
@@ -188,7 +193,8 @@ it('仅详情显示创建时间，编辑和勾选不改变创建顺序', async (
     await page.findAll('.memo-open')[1].trigger('click');
     expect(page.get('.memo-editor time').text()).toBe('创建于 2026/06/12 09:06');
     await page.get('.note-title').setValue('编辑旧清单');
-    await page.get('.save').trigger('click');
+    await page.get('[aria-label="关闭便签"]').trigger('click');
+    await flushPromises();
     expect(page.find('.memo-paper time').exists()).toBe(false);
     expect(page.get('.memo-progress').text()).toBe('1/1');
     expect(read()[1].createdAt).toBe(t + 60000);
@@ -297,7 +303,8 @@ it('编辑、勾选保留页码，撕下末页唯一一张回退，撤销和贴�
     await board.get('.tick').trigger('click');
     await board.get('.memo-open').trigger('click');
     await board.get('.note-title').setValue('末页清单');
-    await board.get('.save').trigger('click');
+    await board.get('[aria-label="关闭便签"]').trigger('click');
+    await flushPromises();
     expect(titles(board)).toEqual(['末页清单']);
     expect(read()[12].lines[0].done).toBe(true);
     await board.get('.memo-peel').trigger('click');
@@ -478,16 +485,180 @@ it('账号保存失败保留草稿，冲突后展示最新版本，确认覆盖�
     await vi.waitFor(() => expect(titles(board)).toHaveLength(1));
     await board.get('.memo-open').trigger('click');
     await board.get('.note-title').setValue('本次修改');
-    await board.get('.save').trigger('click');
+    await board.get('.memo-editor').trigger('keydown', { key: 'Escape' });
     await vi.waitFor(() => expect(board.text()).toContain('保存失败'));
-    await board.get('.save').trigger('click');
+    await board.get('.memo-recovery .retry').trigger('click');
     await vi.waitFor(() => expect(board.get('.memo-conflict').text()).toContain('其他设备'));
     expect(board.get<HTMLInputElement>('.note-title').element.value).toBe('本次修改');
-    expect(board.get('.save').text()).toContain('确认覆盖');
+    expect(board.get('.memo-conflict button').text()).toContain('确认覆盖');
+    await board.get('.memo-editor .swatches button:last-child').trigger('click');
+    await board.get('[aria-label="关闭便签"]').trigger('click');
     expect(edit).toHaveBeenCalledTimes(2);
-    await board.get('.save').trigger('click');
+    await board.get('.memo-conflict button').trigger('click');
     await vi.waitFor(() => expect(board.find('.memo-editor').exists()).toBe(false));
     expect(edit).toHaveBeenLastCalledWith(latest, expect.objectContaining({ title: '本次修改' }));
+  } finally {
+    board.unmount();
+  }
+});
+
+it('已有便签点击即保存，空白项只在编辑器显示，清空正文保留上次内容', async () => {
+  const note = createMemo('整理资料\n发邮件', '计划', undefined, 'list');
+  const board = await openBoard([note]);
+  try {
+    await board.get('.memo-open').trigger('click');
+    expect(board.find('.memo-editor .save').exists()).toBe(false);
+    await board.get('.memo-editor input[type="checkbox"]').setValue(true);
+    await flushPromises();
+    expect(read()[0].lines[0].done).toBe(true);
+    expect(board.get('.memo-meta').text()).toContain('已保存');
+    await board.get('.append').trigger('click');
+    await board.get('.memo-editor [aria-label="樱花粉"]').trigger('click');
+    await flushPromises();
+    expect(read()[0]).toMatchObject({ id: note.id, createdAt: note.createdAt, color: '#FFD6DF' });
+    expect(read()[0].lines).toHaveLength(2);
+    expect(board.findAll('.line-text')).toHaveLength(3);
+    await board.get('[aria-label="删除第 2 项"]').trigger('click');
+    await flushPromises();
+    expect(read()[0].lines).toEqual([{ text: '整理资料', done: true }]);
+    await board.get('.modes button:last-child').trigger('click');
+    await flushPromises();
+    expect(read()[0].mode).toBe('text');
+    await board.get('textarea').setValue('');
+    await board.get('[aria-label="关闭便签"]').trigger('click');
+    await flushPromises();
+    expect(board.get('.memo-editor [role="alert"]').text()).toContain('先写点内容');
+    expect(read()[0].lines[0].text).toBe('整理资料');
+    await board.get('textarea').setValue('恢复正文');
+    await board.get('textarea').trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(read()[0].lines[0].text).toBe('恢复正文');
+    expect(board.find('.memo-editor').exists()).toBe(false);
+  } finally {
+    board.unmount();
+  }
+});
+
+it('输入法组字期间不提交，标题和正文共享 500ms 延迟，切页前保存最后一次输入', async () => {
+  const board = await openBoard([createMemo('原文', '原题')]);
+  try {
+    await board.get('.memo-open').trigger('click');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const title = board.get<HTMLInputElement>('.note-title');
+    await title.trigger('compositionstart');
+    title.element.value = 'bi';
+    await title.trigger('input', { isComposing: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(read()[0].title).toBe('原题');
+    title.element.value = '笔记';
+    await title.trigger('compositionend');
+    await vi.advanceTimersByTimeAsync(400);
+    await board.get('textarea').setValue('正文');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(read()[0].title).toBe('原题');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read()[0]).toMatchObject({ title: '笔记', lines: [{ text: '正文' }] });
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(board.get('.memo-meta [role=status]').text()).toBe('');
+    await board.get('textarea').setValue('离开前最后一次输入');
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+    await board.vm.$router.push('/other');
+    expect(read()[0].lines[0].text).toBe('离开前最后一次输入');
+    expect(board.find('.memo-editor').exists()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    board.unmount();
+  }
+});
+
+it('慢请求期间可以继续编辑，合并连续点击并以响应版本提交，关窗等待全部写入', async () => {
+  const note = { ...createMemo('一\n二', '任务', undefined, 'list'), position: 0 };
+  const ack = { ...note, updatedAt: note.updatedAt + 1000 };
+  vi.spyOn(memoApi, 'list').mockResolvedValue({ items: [note], total: 1, page: 1, pageSize: 12 });
+  let resolve!: (value: typeof note) => void;
+  const first = new Promise<typeof note>((done) => {
+    resolve = done;
+  });
+  const edit = vi.spyOn(memoApi, 'edit').mockReturnValueOnce(first).mockResolvedValue(ack);
+  const board = await openBoard([], 42);
+  try {
+    await vi.waitFor(() => expect(board.find('.memo-open').exists()).toBe(true));
+    await board.get('.memo-open').trigger('click');
+    await board.get('.memo-editor input[type=checkbox]').setValue(true);
+    expect(board.get('.memo-meta').text()).toContain('保存中');
+    expect(board.get('.memo-editor').attributes('inert')).toBeUndefined();
+    await board.get('.line-text').setValue('修改第一项');
+    await board.get('.memo-editor [aria-label="雾蓝"]').trigger('click');
+    await board.get('.memo-editor [aria-label="薄荷绿"]').trigger('click');
+    await board.get('.note-title').setValue('最新标题');
+    await board.get('[aria-label="关闭便签"]').trigger('click');
+    expect(board.find('.memo-editor').exists()).toBe(true);
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit.mock.calls[0][1].lines[0]).toEqual({ text: '一', done: true });
+    resolve(ack);
+    await vi.waitFor(() => expect(board.find('.memo-editor').exists()).toBe(false));
+    expect(edit).toHaveBeenCalledTimes(2);
+    expect(edit.mock.calls[1][0].updatedAt).toBe(ack.updatedAt);
+    expect(edit.mock.calls[1][1]).toMatchObject({
+      title: '最新标题',
+      color: '#CCF0D4',
+      lines: [
+        { text: '修改第一项', done: true },
+        { text: '二', done: false },
+      ],
+    });
+  } finally {
+    board.unmount();
+  }
+});
+
+it('账号便签已删除时停止自动提交，仅在明确另存时创建新便签', async () => {
+  const note = { ...createMemo('草稿', '原名'), position: 0 };
+  vi.spyOn(memoApi, 'list').mockResolvedValue({ items: [note], total: 1, page: 1, pageSize: 12 });
+  const edit = vi.spyOn(memoApi, 'edit').mockRejectedValue(new ApiError('已删除', 404));
+  const create = vi.spyOn(memoApi, 'create').mockResolvedValue({ ...note, id: 'copy' });
+  const board = await openBoard([], 42);
+  try {
+    await vi.waitFor(() => expect(board.find('.memo-open').exists()).toBe(true));
+    await board.get('.memo-open').trigger('click');
+    await board.get('.memo-editor [aria-label="雾蓝"]').trigger('click');
+    await vi.waitFor(() => expect(board.find('.memo-conflict').exists()).toBe(true));
+    expect(board.get('.memo-conflict').text()).not.toContain('确认覆盖');
+    await board.get('textarea').setValue('保留我的修改');
+    await board.get('.memo-editor [aria-label="樱花粉"]').trigger('click');
+    expect(edit).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    await board.get('.memo-conflict button').trigger('click');
+    await vi.waitFor(() => expect(board.find('.memo-editor').exists()).toBe(false));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ color: '#FFD6DF', lines: [{ text: '保留我的修改', done: false }] }),
+    );
+  } finally {
+    board.unmount();
+  }
+});
+
+it('本地存储写入失败保留修改，重试保存成功后继续编辑', async () => {
+  const note = createMemo('原文', '原题');
+  const board = await openBoard([note]);
+  try {
+    await board.get('.memo-open').trigger('click');
+    const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await board.get('.note-title').setValue('新题');
+    await board.get('[aria-label="关闭便签"]').trigger('click');
+    await flushPromises();
+    expect(board.get('.memo-editor [role=alert]').text()).toContain('保存失败');
+    expect(read()[0].title).toBe('原题');
+    fail.mockRestore();
+    await board.get('.memo-recovery .retry').trigger('click');
+    await flushPromises();
+    expect(read()[0].title).toBe('新题');
+    expect(board.find('.memo-editor [role=alert]').exists()).toBe(false);
+    expect(board.find('.memo-editor').exists()).toBe(true);
   } finally {
     board.unmount();
   }

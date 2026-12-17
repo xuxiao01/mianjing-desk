@@ -2,7 +2,7 @@
 set -euo pipefail
 
 package_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-app_name="面经台快捷入口.app"
+app_name="X² 快捷入口.app"
 executable_name="MianjingLauncher"
 build_dir="$package_dir/.build"
 

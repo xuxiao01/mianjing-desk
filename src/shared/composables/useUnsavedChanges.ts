@@ -7,6 +7,7 @@ export function useUnsavedChanges(
   isDirty: () => boolean,
   options: {
     isPending?: () => boolean;
+    flushBeforeLeave?: () => Promise<boolean>;
     onRouteLeave?: () => void;
     routeDirty?: () => boolean;
   } = {},
@@ -46,6 +47,7 @@ export function useUnsavedChanges(
   async function guard() {
     if (forcedExit.value) return true;
     if (options.isPending?.()) return false;
+    if (options.flushBeforeLeave && !(await options.flushBeforeLeave())) return false;
     if (!(await allowLeave(options.routeDirty?.() ?? isDirty()))) return false;
     options.onRouteLeave?.();
     return true;
