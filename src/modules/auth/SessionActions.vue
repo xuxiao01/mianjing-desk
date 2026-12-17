@@ -1,103 +1,90 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, h, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { LogOut, ShieldCheck, UserRound } from 'lucide-vue-next';
+import { NDropdown } from 'naive-ui';
+import { ChevronDown } from 'lucide-vue-next';
+import SidebarIcon from '@/shared/components/SidebarIcon.vue';
+import SidebarHint from '@/shared/components/SidebarHint.vue';
 import { identity, clearSession } from './session';
 
+const props = defineProps<{ compact?: boolean; mobile?: boolean }>();
 const router = useRouter();
 const route = useRoute();
-const isAdmin = computed(() => identity.value?.role === 'admin');
-
+const open = ref(false);
+const role = computed(() => (identity.value?.role === 'admin' ? '管理员' : '游客'));
 const guestContext = computed(() => {
+  if (identity.value?.role === 'admin') return '';
   const { localNotebooks, localTimeRecords, localMemos } = route.meta;
   if (localMemos) return '本地便签';
   if (localTimeRecords) return '本地记录';
   return localNotebooks ? '本地题本' : '只读';
 });
-async function logout() {
+const accountLabel = computed(() => [role.value, guestContext.value].filter(Boolean).join(' · '));
+const options = computed(() => [
+  { key: 'identity', label: accountLabel.value, disabled: true },
+  { type: 'divider' as const, key: 'divider' },
+  {
+    key: 'logout',
+    props: { role: 'menuitem' },
+    label: '退出登录',
+    icon: () => h(SidebarIcon, { name: 'logout', width: 17, height: 17 }),
+  },
+]);
+watch([() => route.fullPath, () => props.mobile, () => props.compact], () => {
+  open.value = false;
+});
+async function select(key: string) {
+  open.value = false;
+  if (key !== 'logout') return;
   // Route guards ask about drafts before clearing the active session.
   const failure = await router.push('/login');
   if (!failure) clearSession();
 }
 </script>
+
 <template>
-  <div v-if="identity" class="session-actions" role="group" aria-label="当前账号">
-    <div class="session-icon" aria-hidden="true">
-      <ShieldCheck v-if="isAdmin" :size="16" :stroke-width="1.7" />
-      <UserRound v-else :size="16" :stroke-width="1.7" />
-    </div>
-    <div class="session-identity">
-      <span class="session-role">{{ isAdmin ? '管理员' : '游客' }}</span>
-      <span v-if="!isAdmin" class="session-context">{{ guestContext }}</span>
-    </div>
-    <button type="button" class="session-logout" aria-label="退出登录" @click="logout">
-      <LogOut :size="14" :stroke-width="1.7" aria-hidden="true" />
-      <span>退出</span>
-    </button>
-  </div>
+  <SidebarHint v-if="identity" :label="accountLabel" :enabled="!!compact && !open">
+    <NDropdown
+      v-model:show="open"
+      trigger="click"
+      :placement="mobile ? 'top-start' : 'right-end'"
+      :options="options"
+      :menu-props="() => ({ role: 'menu' })"
+      :style="{ minWidth: '168px' }"
+      @select="select"
+    >
+      <button
+        type="button"
+        class="sidebar-action"
+        aria-haspopup="menu"
+        :aria-expanded="open"
+        :aria-label="'当前账号，' + accountLabel"
+      >
+        <SidebarIcon name="account" />
+        <span class="sidebar-label account-details">
+          <span>
+            <span class="session-role">{{ role }}</span>
+            <small v-if="guestContext" class="session-context">{{ guestContext }}</small>
+          </span>
+          <ChevronDown :size="15" aria-hidden="true" />
+        </span>
+      </button>
+    </NDropdown>
+  </SidebarHint>
 </template>
 
 <style scoped>
-.session-actions {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  gap: 8px;
+.account-details {
+  flex: 1;
+  display: flex;
   align-items: center;
-  min-height: 56px;
-  padding: 6px 7px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-.session-icon {
-  display: grid;
-  place-items: center;
-  height: 28px;
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--heading);
-}
-.session-identity {
-  display: grid;
-  gap: 1px;
-}
-.session-role {
-  color: var(--heading);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
+  justify-content: space-between;
+  gap: 12px;
 }
 .session-context {
-  color: var(--muted);
+  display: block;
   font-size: 11px;
-  line-height: 15px;
-}
-.session-logout {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 36px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.session-logout:hover {
-  background: var(--surface-3);
-  color: var(--heading);
-}
-.session-logout:focus-visible {
-  outline: 1px solid var(--muted);
-  outline-offset: -1px;
-}
-@media (max-width: 760px) {
-  .session-logout {
-    min-height: 44px;
-  }
+  margin-top: 2px;
 }
 </style>

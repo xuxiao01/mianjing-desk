@@ -87,6 +87,87 @@ describe('精简导航与旧链接兼容', () => {
       wrapper.unmount();
     }
   });
+  it('桌面默认图标栏，展开偏好跨路由和重新挂载保留', async () => {
+    const router = makeRouter();
+    await router.push('/time-records/stats');
+    const render = () =>
+      mount(DeskLayout, { global: { plugins: [router], stubs: { RouterView: true } } });
+    const key = 'x2.sidebar.collapsed';
+    localStorage.removeItem(key);
+    let wrapper = render();
+    try {
+      expect(wrapper.classes()).toContain('is-compact');
+      expect(wrapper.get('nav a[aria-current="page"]').attributes('aria-label')).toBe('时间记录');
+      expect(wrapper.findAll('nav .sidebar-icon.is-active')).toHaveLength(1);
+      await wrapper.get('[aria-label="展开侧栏"]').trigger('click');
+      expect(localStorage.getItem(key)).toBe('false');
+      await router.push('/notebooks/book-2');
+      expect(wrapper.get('nav a.active').attributes('aria-label')).toBe('算法做题本');
+      expect(wrapper.classes()).not.toContain('is-compact');
+      wrapper.unmount();
+      wrapper = render();
+      expect(wrapper.get('.sidebar-toggle').attributes('aria-expanded')).toBe('true');
+      await wrapper.get('[aria-label="收起侧栏"]').trigger('click');
+      expect(localStorage.getItem(key)).toBe('true');
+      expect(wrapper.classes()).toContain('is-compact');
+    } finally {
+      wrapper.unmount();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('浏览器禁用存储时仍能切换侧栏', async () => {
+    const router = makeRouter();
+    await router.push('/questions');
+    const denied = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied);
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    const wrapper = mount(DeskLayout, {
+      global: { plugins: [router], stubs: { RouterView: true } },
+    });
+    try {
+      await wrapper.get('[aria-label="展开侧栏"]').trigger('click');
+      expect(wrapper.classes()).not.toContain('is-compact');
+      expect(write).toHaveBeenCalledWith('x2.sidebar.collapsed', 'false');
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
+  it('移动端抽屉始终显示文字，不会覆盖桌面偏好', async () => {
+    const router = makeRouter();
+    await router.push('/questions');
+    const media = new EventTarget();
+    vi.stubGlobal('matchMedia', () => Object.assign(media, { matches: true }));
+    const key = 'x2.sidebar.collapsed';
+    localStorage.setItem(key, 'true');
+    const wrapper = mount(DeskLayout, {
+      global: { plugins: [router], stubs: { RouterView: true } },
+    });
+    try {
+      expect(wrapper.classes()).not.toContain('is-compact');
+      expect(wrapper.find('.sidebar-toggle').exists()).toBe(false);
+      await wrapper.get('[aria-label="打开导航"]').trigger('click');
+      expect(wrapper.get('aside').classes()).toContain('is-open');
+      await wrapper.get('aside').trigger('keydown', { key: 'Escape' });
+      expect(wrapper.get('aside').classes()).not.toContain('is-open');
+      await wrapper.get('[aria-label="打开导航"]').trigger('click');
+      media.dispatchEvent(Object.assign(new Event('change'), { matches: false }));
+      await flushPromises();
+      expect(wrapper.get('aside').classes()).not.toContain('is-open');
+      expect(wrapper.classes()).toContain('is-compact');
+      expect(localStorage.getItem(key)).toBe('true');
+    } finally {
+      wrapper.unmount();
+      localStorage.removeItem(key);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('导航增加本地做题本，窄屏菜单仍可打开并在切换后关闭', async () => {
     const router = makeRouter();
     await router.push('/questions');

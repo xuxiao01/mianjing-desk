@@ -979,15 +979,23 @@ describe('居中详情和原位草稿', () => {
       const field = document.querySelector<HTMLTextAreaElement>('textarea')!;
       await input(field, '待确认的草稿');
 
-      const logout = account.get('button[aria-label="退出登录"]');
-      await logout.trigger('click');
+      async function logout() {
+        await account.get('button[aria-haspopup="menu"]').trigger('click');
+        await settle();
+        const entries = Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]'));
+        expect(entries.some((item) => item.textContent?.trim() === '设置')).toBe(false);
+        const entry = entries.find((item) => item.textContent?.trim() === '退出登录');
+        expect(entry).toBeTruthy();
+        entry!.click();
+      }
+      await logout();
       await settle();
       await click('继续编辑');
       expect(router.currentRoute.value.params.id).toBe(q.id);
       expect(identity.value?.role).toBe('admin');
       expect(field.value).toBe('待确认的草稿');
 
-      await logout.trigger('click');
+      await logout();
       await settle();
       await click('放弃修改');
       expect(router.currentRoute.value.path).toBe('/login');
