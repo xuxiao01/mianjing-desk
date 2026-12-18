@@ -1,6 +1,6 @@
 import { identity } from '@/modules/auth/session';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { NDialogProvider, NMessageProvider, NSelect } from 'naive-ui';
+import { NDialogProvider, NInputNumber, NMessageProvider, NSelect } from 'naive-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
@@ -130,6 +130,43 @@ afterEach(() => {
   page?.unmount();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('计时进位只更新各位置的字符，保持数字和冒号节点稳定', async () => {
+  await openPage();
+  await click('开始专注');
+  const clock = page.get('[role="timer"]');
+  const positions = Array.from(clock.element.children);
+  expect(positions).toHaveLength(8);
+  const start = Date.now();
+  for (const [seconds, label] of [
+    [9, '00:00:09'],
+    [10, '00:00:10'],
+    [60, '00:01:00'],
+    [3600, '01:00:00'],
+  ] as const) {
+    vi.setSystemTime(start + seconds * 1000);
+    window.dispatchEvent(new Event('pageshow'));
+    await nextTick();
+    expect(clock.text()).toBe(label);
+    expect(clock.attributes('aria-label')).toBe(label);
+    positions.forEach((node, i) => expect(clock.element.children[i]).toBe(node));
+  }
+});
+
+it('短倒计时只显示分秒，整小时倒计时跨过一小时后保留小时位', async () => {
+  await openPage();
+  await click('番茄倒计时');
+  const clock = page.get('[role="timer"]');
+  expect(clock.text()).toBe('25:00');
+  page.getComponent(NInputNumber).vm.$emit('update:value', 60);
+  await nextTick();
+  await click('开始专注');
+  expect(clock.text()).toBe('01:00:00');
+  vi.setSystemTime(Date.now() + 1000);
+  window.dispatchEvent(new Event('pageshow'));
+  await nextTick();
+  expect(clock.text()).toBe('00:59:59');
 });
 
 it('独立入口互相导航，运行和暂停时保留本轮任务，保存后才可完成', async () => {

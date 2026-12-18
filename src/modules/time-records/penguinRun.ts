@@ -191,7 +191,20 @@ export function createPenguinScene(svg: SVGSVGElement, pet: HTMLButtonElement) {
       frame = requestAnimationFrame(animate);
     }
   }
-  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
+  // Changing the viewBox also changes the SVG's height. React only to width
+  // changes, outside the current ResizeObserver delivery cycle.
+  let resizeFrame = 0;
+  let width = svg.clientWidth;
+  function scheduleResize() {
+    if (resizeFrame || svg.clientWidth === width) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      width = svg.clientWidth;
+      resize();
+    });
+  }
+  const observer =
+    typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
   observer?.observe(svg);
   resize();
   motion?.addEventListener?.('change', refresh);
@@ -211,6 +224,7 @@ export function createPenguinScene(svg: SVGSVGElement, pet: HTMLButtonElement) {
     },
     dispose() {
       if (frame) cancelAnimationFrame(frame);
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
       observer?.disconnect();
       motion?.removeEventListener?.('change', refresh);
       document.removeEventListener('visibilitychange', refresh);

@@ -184,9 +184,15 @@ watch(
 const countdown = computed(() => session.value.mode === 'countdown');
 const validDuration = computed(() => isFocusMinutes(minutesInput.value));
 const canStart = computed(() => !startBlocked.value && (!countdown.value || validDuration.value));
-const clockLabel = computed(() =>
-  countdown.value && !locked.value && !validDuration.value ? '--:--' : time.value,
-);
+const clockLabel = computed(() => {
+  if (!countdown.value) return time.value;
+  if (!locked.value && !validDuration.value) return '--:--';
+  // Keep the original hour columns when a countdown crosses an hour boundary.
+  const hours = Math.floor(session.value.minutes / 60);
+  if (!hours) return time.value;
+  const label = time.value.length === 5 ? '00:' + time.value : time.value;
+  return label.padStart(String(hours).length + 6, '0');
+});
 const penguinState = computed(() => {
   if (session.value.pending) return 'finished';
   if (running.value) return 'running';
@@ -261,9 +267,17 @@ function restoreActionFocus() {
         class="focus-clock"
         :class="{ 'focus-clock-long': clockLabel.length > 8 }"
         role="timer"
+        :aria-label="clockLabel"
         aria-live="off"
-        >{{ clockLabel }}</span
       >
+        <span
+          v-for="(char, index) in clockLabel"
+          :key="index"
+          :class="{ 'clock-colon': char === ':' }"
+          aria-hidden="true"
+          >{{ char }}</span
+        >
+      </span>
       <FocusPenguinRun :state="penguinState" :elapsed-ms="currentElapsed" />
     </div>
     <div v-if="countdown && !locked" class="duration-controls">
@@ -711,19 +725,25 @@ function restoreActionFocus() {
   text-align: center;
 }
 .focus-clock {
-  display: block;
+  display: flex;
+  justify-content: center;
   color: var(--heading);
   font:
     700 min(19cqi, 108px)/1.08 -apple-system,
     BlinkMacSystemFont,
     Arial,
     sans-serif;
-  letter-spacing: -0.008em;
   font-variant-numeric: tabular-nums;
 }
+.focus-clock > span {
+  flex: none;
+  width: 0.64em;
+}
+.focus-clock > .clock-colon {
+  width: 0.24em;
+}
 .focus-clock-long {
-  font-size: min(12cqi, 84px);
-  overflow-wrap: anywhere;
+  font-size: min(10cqi, 84px);
 }
 .duration-controls {
   display: grid;
