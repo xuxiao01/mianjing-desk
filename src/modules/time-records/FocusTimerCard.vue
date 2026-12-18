@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Pause, Play } from 'lucide-vue-next';
+import { Folder, Pause, Play } from 'lucide-vue-next';
 import { NButton, NInputNumber, NSelect, useDialog, type SelectProps } from 'naive-ui';
 import { palette } from '@/styles/palette';
+import FocusPenguinRun from './FocusPenguinRun.vue';
 import FocusRecordDialog from './FocusRecordDialog.vue';
 import { focusModeLabels, focusModes, focusPresets, isFocusMinutes } from './focusModel';
 import { groupFocusChildren, type FocusTask } from './focusTasks';
@@ -35,7 +36,7 @@ const {
   configureSelection,
   running,
   time,
-  progress,
+  currentElapsed,
   saving,
   saveError,
   setMode,
@@ -186,6 +187,11 @@ const canStart = computed(() => !startBlocked.value && (!countdown.value || vali
 const clockLabel = computed(() =>
   countdown.value && !locked.value && !validDuration.value ? '--:--' : time.value,
 );
+const penguinState = computed(() => {
+  if (session.value.pending) return 'finished';
+  if (running.value) return 'running';
+  return session.value.round ? 'paused' : 'idle';
+});
 const primaryLabel = computed(() => {
   if (running.value) return '暂停';
   return session.value.round ? '继续' : '开始专注';
@@ -230,15 +236,18 @@ function restoreActionFocus() {
 </script>
 
 <template>
-  <section class="focus-card" aria-labelledby="focus-timer-heading">
+  <section class="focus-card" aria-label="专注计时">
     <header class="focus-timer-header">
-      <h2 id="focus-timer-heading">专注计时</h2>
-      <div class="focus-modes" role="group" aria-label="计时模式">
+      <div v-if="locked" class="focus-mode-status" :class="{ running }" role="status">
+        {{ session.pending ? '本轮已结束' : running ? focusModeLabels[session.mode] : '已暂停' }}
+        <span v-if="countdown"> · {{ session.minutes }} 分钟</span>
+      </div>
+      <div v-else class="focus-modes" role="group" aria-label="计时模式">
         <button
           v-for="mode in focusModes"
           :key="mode"
           type="button"
-          :disabled="locked || controlsBlocked"
+          :disabled="controlsBlocked"
           :aria-pressed="session.mode === mode"
           @click="setMode(mode)"
         >
@@ -247,26 +256,24 @@ function restoreActionFocus() {
       </div>
     </header>
 
-    <div class="focus-dial" :style="{ '--focus-progress': `${progress}%` }">
-      <div class="focus-dial-face">
-        <span
-          class="focus-clock"
-          :class="{ 'focus-clock-long': clockLabel.length > 8 }"
-          role="timer"
-          aria-live="off"
-          >{{ clockLabel }}</span
-        >
-      </div>
+    <div class="focus-stage">
+      <span
+        class="focus-clock"
+        :class="{ 'focus-clock-long': clockLabel.length > 8 }"
+        role="timer"
+        aria-live="off"
+        >{{ clockLabel }}</span
+      >
+      <FocusPenguinRun :state="penguinState" :elapsed-ms="currentElapsed" />
     </div>
-
-    <div v-if="countdown" class="duration-controls">
+    <div v-if="countdown && !locked" class="duration-controls">
       <div class="duration-field">
         <label for="focus-duration">时长</label>
         <NInputNumber
           :value="minutesInput"
           :min="1"
           :step="1"
-          :disabled="locked || controlsBlocked"
+          :disabled="controlsBlocked"
           :input-props="{ id: 'focus-duration', inputmode: 'numeric' }"
           @update:value="changeDuration"
         />
@@ -278,31 +285,37 @@ function restoreActionFocus() {
           :key="preset"
           :type="minutesInput === preset ? 'primary' : 'default'"
           :aria-pressed="minutesInput === preset"
-          :disabled="locked || controlsBlocked"
+          :disabled="controlsBlocked"
           @click="changeDuration(preset)"
         >
           {{ preset }} 分钟
         </NButton>
       </div>
-      <p v-if="!validDuration && !locked" class="focus-status" role="status">请输入正整数分钟。</p>
+      <p v-if="!validDuration" class="focus-status" role="status">请输入正整数分钟。</p>
     </div>
 
     <div v-if="locked && multi" class="focus-task-summary" role="group" aria-label="本轮任务">
-      <div class="focus-task-summary-heading">本轮任务 · {{ summaryGroups.length }} 个父任务</div>
       <div v-for="group in summaryGroups" :key="group.id" class="focus-task-summary-heading">
-        <strong>{{ group.title }}</strong>
+        <Folder :size="17" aria-hidden="true" /><strong>{{ group.title }}</strong
+        ><span class="task-slash" aria-hidden="true">/</span>
         <span>{{ group.children.map((child) => child.title).join(' · ') || '直接计时' }}</span>
       </div>
     </div>
     <div
       v-else-if="locked"
-      class="focus-task-summary"
+      class="focus-task-summary single-round"
       role="group"
-      aria-labelledby="round-task-label"
+      aria-label="本轮任务"
     >
       <div class="focus-task-summary-heading">
-        <span id="round-task-label">本轮任务</span>
+        <Folder :size="17" aria-hidden="true" />
         <strong v-if="roundSummary.title">{{ roundSummary.title }}</strong>
+        <span
+          v-if="roundSummary.title && roundSummary.items.length"
+          class="task-slash"
+          aria-hidden="true"
+          >/</span
+        >
       </div>
       <ul
         v-if="roundSummary.items.length"
@@ -313,7 +326,7 @@ function restoreActionFocus() {
         <li v-for="task in roundSummary.items" :key="task.id">{{ task.title }}</li>
       </ul>
     </div>
-    <div v-else class="focus-task-settings">
+    <div v-else class="focus-task-settings" :class="{ multi }">
       <div class="task-mode-row">
         <div class="focus-modes task-modes" role="group" aria-label="任务模式">
           <button
@@ -468,18 +481,20 @@ function restoreActionFocus() {
           <template v-if="needsReview">
             <NButton
               ref="continueButton"
+              round
               type="primary"
               :disabled="saving || controlsBlocked"
               @click="setReviewOpen(true)"
             >
               {{ allocationDraft ? '继续分配' : '继续确认' }}
             </NButton>
-            <NButton :disabled="saving || controlsBlocked" @click="confirmDiscard"
+            <NButton round :disabled="saving || controlsBlocked" @click="confirmDiscard"
               >放弃本轮</NButton
             >
           </template>
           <template v-else>
             <NButton
+              round
               type="primary"
               :loading="saving"
               :disabled="saving || controlsBlocked"
@@ -487,7 +502,7 @@ function restoreActionFocus() {
             >
               重试保存
             </NButton>
-            <NButton :disabled="saving || controlsBlocked" @click="confirmDiscard"
+            <NButton round :disabled="saving || controlsBlocked" @click="confirmDiscard"
               >放弃本轮</NButton
             >
           </template>
@@ -497,6 +512,7 @@ function restoreActionFocus() {
         <div class="focus-actions">
           <NButton
             ref="primaryButton"
+            round
             class="focus-primary"
             type="primary"
             :disabled="controlsBlocked || (!session.round && !canStart)"
@@ -508,7 +524,7 @@ function restoreActionFocus() {
             </template>
             {{ primaryLabel }}
           </NButton>
-          <NButton v-if="session.round" :disabled="controlsBlocked" @click="endRound">
+          <NButton v-if="session.round" round :disabled="controlsBlocked" @click="endRound">
             {{ countdown ? '结束本轮' : '结束并记录' }}
           </NButton>
         </div>
@@ -517,6 +533,7 @@ function restoreActionFocus() {
         </div>
       </template>
     </div>
+    <slot name="today" />
   </section>
   <FocusRecordDialog
     :timer="timer"
@@ -530,23 +547,28 @@ function restoreActionFocus() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
-  padding: clamp(16px, 2.2vw, 26px);
+  padding: clamp(20px, 2.5vw, 30px) clamp(12px, 2.5vw, 30px) 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border-radius: 16px;
+  background: #fffefa;
   container: focus-timer / inline-size;
 }
 .focus-task-settings {
   display: grid;
-  gap: 8px;
-  width: 100%;
+  width: min(100%, 560px);
   min-width: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.focus-task-settings .focus-subtasks,
+.focus-task-settings .focus-task-warning {
+  grid-column: 1/-1;
+}
+.focus-task-settings.multi {
+  grid-template-columns: minmax(0, 1fr);
 }
 .task-mode-row {
   display: flex;
@@ -558,7 +580,7 @@ function restoreActionFocus() {
   font-size: 12px;
 }
 .task-mode-row .task-modes {
-  background: var(--line);
+  background: var(--surface-3);
 }
 .task-mode-row .task-modes button {
   min-height: 28px;
@@ -582,9 +604,6 @@ function restoreActionFocus() {
 .task-group .group-toggle {
   border-color: transparent;
   background: transparent;
-}
-.focus-task-settings {
-  grid-template-columns: minmax(0, 1fr);
 }
 .focus-task-warning {
   margin: 0;
@@ -629,42 +648,39 @@ function restoreActionFocus() {
   accent-color: var(--primary);
 }
 .focus-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
   width: 100%;
+  margin: 6px 0 12px;
 }
 .focus-footer-status {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.focus-footer-status .focus-status {
-  text-align: start;
+.focus-actions .n-button {
+  min-height: 44px;
+  min-width: clamp(105px, 25cqi, 148px);
 }
-.focus-footer > .focus-actions {
-  order: 1;
-  justify-content: flex-end;
-  margin-inline-start: auto;
-}
-.focus-footer :deep(.n-button) {
-  min-height: var(--focus-toolbar-action-height, 40px);
-}
-.focus-timer-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-}
-.focus-timer-header h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 650;
+
+.focus-mode-status {
+  font-size: 14px;
+  font-weight: 550;
   color: var(--heading);
+  letter-spacing: 0.03em;
+}
+.focus-mode-status::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 9px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: var(--disabled);
+}
+.focus-mode-status.running::before {
+  background: currentColor;
 }
 .focus-modes {
   display: inline-grid;
@@ -690,35 +706,24 @@ function restoreActionFocus() {
   color: var(--heading);
   opacity: 1;
 }
-.focus-dial {
-  display: grid;
-  width: min(250px, 100%);
-  aspect-ratio: 1;
-  margin: 6px 0;
-  padding: 4px;
-  border-radius: 50%;
-  background: conic-gradient(var(--primary) var(--focus-progress), var(--line-strong) 0);
-}
-.focus-dial-face {
-  display: grid;
-  place-items: center;
-  min-width: 0;
-  border-radius: 50%;
-  background: var(--surface);
+.focus-stage {
+  width: 100%;
+  text-align: center;
 }
 .focus-clock {
+  display: block;
   color: var(--heading);
-  font-size: clamp(30px, 4vw, 54px);
-  font-weight: 650;
+  font:
+    700 min(19cqi, 108px)/1.08 -apple-system,
+    BlinkMacSystemFont,
+    Arial,
+    sans-serif;
+  letter-spacing: -0.008em;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.035em;
-  line-height: 1;
 }
 .focus-clock-long {
-  max-width: 90%;
+  font-size: min(12cqi, 84px);
   overflow-wrap: anywhere;
-  font-size: 30px;
-  text-align: center;
 }
 .duration-controls {
   display: grid;
@@ -746,27 +751,31 @@ function restoreActionFocus() {
 }
 .focus-task-summary {
   display: grid;
+  text-align: center;
   gap: 4px;
-  width: 100%;
+  max-width: min(100%, 800px);
   min-width: 0;
-  padding-block-start: 12px;
-  border-block-start: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 13px;
+  color: #4a4846;
+  font-size: clamp(13px, 2.5cqi, 15px);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+.focus-task-summary.single-round,
 .focus-task-summary-heading,
 .focus-task-summary-items {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
   gap: 2px 10px;
+}
+.task-slash {
+  color: var(--primary-line);
 }
 .focus-task-summary-heading strong {
   min-width: 0;
   color: var(--heading);
-  font-size: 15px;
   font-weight: 650;
 }
 .focus-task-summary-items {
@@ -797,11 +806,11 @@ function restoreActionFocus() {
   justify-content: center;
   gap: 8px;
 }
-.focus-actions .n-button {
-  min-height: 40px;
+.focus-actions {
+  gap: 14px;
 }
-.focus-primary {
-  min-width: 148px;
+.focus-actions:has(.focus-primary:only-child) .focus-primary {
+  min-width: 192px;
 }
 .focus-status {
   margin: 0;
@@ -811,35 +820,21 @@ function restoreActionFocus() {
 .focus-error {
   color: var(--danger);
 }
-@container focus-timer (width < 520px) {
-  .focus-footer {
-    flex-direction: column;
-    align-items: stretch;
+@container focus-timer (width < 450px) {
+  .focus-task-settings {
+    grid-template-columns: minmax(0, 1fr);
   }
-}
-@media (max-width: 760px) {
-  .focus-card {
-    --focus-toolbar-action-height: 44px;
+  .task-mode-row {
+    justify-content: center;
   }
-  .focus-timer-header {
-    align-items: stretch;
-    flex-direction: column;
+  .focus-actions {
+    gap: 8px;
   }
   .focus-modes button,
   .focus-task-picker :deep(.n-base-selection-label),
   .focus-subtask-options label,
-  .focus-actions .n-button,
   .duration-presets .n-button {
     min-height: 44px;
-  }
-  .focus-dial {
-    width: min(218px, 100%);
-  }
-  .focus-clock {
-    font-size: 42px;
-  }
-  .focus-clock-long {
-    font-size: 28px;
   }
 }
 </style>

@@ -160,44 +160,44 @@ onUnmounted(() => window.clearInterval(dayRefresh));
       </RouterLink>
     </div>
   </PageHeading>
-  <div class="focus-overview">
-    <FocusTimerCard :tasks="tasks" :tasks-unavailable="tasksLoading || taskReadFailed">
-      <p v-if="tasksLoading || taskReadFailed" class="muted" role="status">
-        {{ tasksLoading ? '正在读取任务…' : '暂时无法读取任务清单。' }}
-        <NButton v-if="taskReadFailed" size="tiny" @click="reloadTasks">重试读取</NButton>
-      </p>
-    </FocusTimerCard>
-    <section class="summary-card" aria-labelledby="focus-today-heading">
-      <h2 id="focus-today-heading">今日专注</h2>
-      <p v-if="loadingRecords || readFailed" class="muted" role="status">
-        {{ loadingRecords ? '正在读取学习记录…' : '暂时无法计算今日统计。' }}
-      </p>
-      <dl v-else class="focus-metrics">
-        <div>
-          <dt>专注时长</dt>
-          <dd>
-            <span v-for="part in today.parts" :key="part.unit" class="today-part">
-              <strong>{{ part.value }}</strong> {{ part.unit }}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>番茄收获</dt>
-          <dd>
-            <strong>{{ today.count }}</strong> 枚
-          </dd>
-        </div>
-      </dl>
-      <ul v-if="!loadingRecords && !readFailed" class="today-tomatoes">
-        <li v-for="grade in tomatoGrades" :key="grade">
-          <TomatoGlyph :grade="grade" :half="today.counts[grade] === 0.5" />
-          <span>{{ tomatoLabels[grade] }}</span>
-          <strong>{{ today.counts[grade] }} 枚</strong>
-        </li>
-      </ul>
-      <p v-if="!loadingRecords && !readFailed" class="reward-note">番茄按实际计时时长计算。</p>
-    </section>
-  </div>
+
+  <FocusTimerCard :tasks="tasks" :tasks-unavailable="tasksLoading || taskReadFailed">
+    <p v-if="tasksLoading || taskReadFailed" class="muted" role="status">
+      {{ tasksLoading ? '正在读取任务…' : '暂时无法读取任务清单。' }}
+      <NButton v-if="taskReadFailed" size="tiny" @click="reloadTasks">重试读取</NButton>
+    </p>
+    <template #today>
+      <section class="summary-card" aria-labelledby="focus-today-heading">
+        <h2 id="focus-today-heading" class="visually-hidden">今日专注</h2>
+        <p v-if="loadingRecords || readFailed" class="muted" role="status">
+          {{ loadingRecords ? '正在读取学习记录…' : '暂时无法计算今日统计。' }}
+        </p>
+        <dl v-else class="focus-metrics">
+          <div>
+            <dt>今日已记录</dt>
+            <dd>
+              <span v-for="part in today.parts" :key="part.unit" class="today-part">
+                <strong>{{ part.value }}</strong> {{ part.unit }}
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>番茄收获</dt>
+            <dd>
+              <strong>{{ today.count }}</strong> 枚
+            </dd>
+          </div>
+        </dl>
+        <ul v-if="!loadingRecords && !readFailed" class="today-tomatoes">
+          <li v-for="grade in tomatoGrades" :key="grade" :title="tomatoLabels[grade]">
+            <TomatoGlyph :grade="grade" :half="today.counts[grade] === 0.5" />
+            <span class="visually-hidden">{{ tomatoLabels[grade] }}</span>
+            <strong>{{ today.counts[grade] }}<span class="visually-hidden"> 枚</span></strong>
+          </li>
+        </ul>
+      </section>
+    </template>
+  </FocusTimerCard>
 
   <section class="records-card" aria-labelledby="focus-record-heading">
     <h2 id="focus-record-heading" ref="recordsHeading" tabindex="-1">专注记录</h2>
@@ -291,12 +291,6 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   justify-content: flex-end;
   gap: 8px;
 }
-.focus-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 16px;
-}
-.summary-card,
 .records-card {
   min-width: 0;
   padding: clamp(16px, 2.2vw, 26px);
@@ -304,43 +298,55 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   border-radius: var(--radius);
   background: var(--surface);
 }
-.summary-card {
-  container-type: inline-size;
-}
-.summary-card h2,
+
 .records-card h2 {
   margin: 0;
   color: var(--heading);
   font-size: 18px;
   font-weight: 650;
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.summary-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding-block: 18px;
+  border-top: 1px solid #e6e3dc;
+}
+.focus-metrics,
+.focus-metrics > div,
+.today-tomatoes,
+.today-tomatoes li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
 .focus-metrics {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  margin: 22px 0 16px;
-  padding: 6px 0;
-}
-.focus-metrics > div {
-  padding: 0 10px;
-  text-align: center;
-}
-.focus-metrics > div + div {
-  border-inline-start: 1px solid var(--line);
+  flex: 1;
+  justify-content: space-between;
 }
 .focus-metrics dt {
   color: var(--muted);
   font-size: 13px;
 }
 .focus-metrics dd {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--heading);
   font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 .focus-metrics strong {
-  font-size: clamp(28px, 3.2vw, 44px);
-  line-height: 1;
+  font-size: clamp(21px, 3cqi, 29px);
+  line-height: 1.1;
 }
 .today-part {
   display: inline-block;
@@ -349,31 +355,48 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 .today-part + .today-part {
   margin-inline-start: 6px;
 }
-.focus-metrics .today-part strong {
-  font-size: clamp(22px, 7.6cqi, 44px);
-}
-.reward-note {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
 .today-tomatoes {
-  display: grid;
-  margin: 0;
-  padding: 0;
+  gap: 16px;
+  padding: 0 0 0 16px;
+  border-left: 1px solid var(--line-strong);
   list-style: none;
 }
 .today-tomatoes li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-height: 58px;
-  border-top: 1px solid var(--line);
+  gap: 4px;
 }
 .today-tomatoes strong {
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.today-tomatoes strong::before {
+  content: '×' / '';
+  margin-right: 3px;
+}
+.today-tomatoes .tomato-glyph {
+  font-size: 22px;
+}
+@container focus-timer (width < 680px) {
+  .summary-card {
+    flex-direction: column;
+    gap: 14px;
+    padding-block: 14px;
+  }
+  .focus-metrics {
+    width: 100%;
+    justify-content: space-around;
+  }
+  .focus-metrics > div {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .focus-metrics > div + div {
+    border-left: 1px solid var(--line);
+    padding-left: 8%;
+  }
+  .today-tomatoes {
+    padding: 0;
+    border: 0;
+    gap: 22px;
+  }
 }
 .records-card {
   margin-top: 16px;
@@ -467,11 +490,6 @@ onUnmounted(() => window.clearInterval(dayRefresh));
 }
 .history-message p {
   margin-top: 0;
-}
-@media (max-width: 1040px) {
-  .focus-overview {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 760px) {
   .focus-history {
