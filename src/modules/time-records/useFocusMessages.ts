@@ -26,7 +26,7 @@ export function useFocusMessages(timer: ReturnType<typeof useFocusTimer>) {
     current = undefined;
   }
 
-  function notify(type: 'success' | 'info' | 'error', text: string) {
+  function notify(type: 'success' | 'info' | 'warning' | 'error', text: string) {
     if (disposed) return;
     const content = () => h('span', { role: type === 'error' ? 'alert' : 'status' }, text);
     // Update one message in place and restart its lifetime even on repeated clicks.

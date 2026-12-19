@@ -161,7 +161,11 @@ onUnmounted(() => window.clearInterval(dayRefresh));
     </div>
   </PageHeading>
 
-  <FocusTimerCard :tasks="tasks" :tasks-unavailable="tasksLoading || taskReadFailed">
+  <FocusTimerCard
+    :tasks="tasks"
+    :tasks-unavailable="tasksLoading || taskReadFailed"
+    @start-warning="notify('warning', $event)"
+  >
     <p v-if="tasksLoading || taskReadFailed" class="muted" role="status">
       {{ tasksLoading ? '正在读取任务…' : '暂时无法读取任务清单。' }}
       <NButton v-if="taskReadFailed" size="tiny" @click="reloadTasks">重试读取</NButton>

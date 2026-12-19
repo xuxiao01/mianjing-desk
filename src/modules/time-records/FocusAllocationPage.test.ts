@@ -2,14 +2,15 @@ import { queryClient } from '@/app/query-client';
 import { personalApi, personalKeys } from '@/modules/personal/api';
 import { focusAccountApi, type AccountFocusSnapshot } from './focusAccount';
 import { identity } from '@/modules/auth/session';
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { NDialogProvider, NMessageProvider, NSelect } from 'naive-ui';
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { NDialogProvider, NMessageProvider } from 'naive-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h, nextTick } from 'vue';
 import TimeRecordsPage from './TimeRecordsPage.vue';
 import { minuteMs } from './focusModel';
 import { focusTaskPrefix } from './focusTasks';
 import { readFocusRecords, readFocusSession, writeFocusSession } from './focusStorage';
+import { openPicker, pickMode, select, taskOptions } from './focusStartTestUtils';
 import { useFocusClock } from './useFocusTimer';
 
 let page: VueWrapper | undefined;
@@ -58,11 +59,6 @@ function button(label: string, scope: ParentNode = document) {
 async function click(label: string, scope?: ParentNode) {
   button(label, scope).click();
   await flushPromises();
-}
-
-async function select(ids: string) {
-  page!.getComponent(NSelect).vm.$emit('update:value', ids);
-  await nextTick();
 }
 
 async function advance(ms: number) {
@@ -159,11 +155,11 @@ function seedGroup(ids: string[] = taskIds) {
 }
 
 function subtask(title: string) {
-  const label = page!
-    .findAll('.focus-subtask-options label')
-    .find((option) => option.text() === title);
+  const label = [...document.querySelectorAll('.focus-subtask-options label')].find(
+    (option) => option.textContent?.trim() === title,
+  );
   expect(label, title).toBeDefined();
-  return label!.get('input[type="checkbox"]');
+  return new DOMWrapper(label!.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
 }
 
 async function openAllocation(ids: string[] = taskIds, elapsedMs = 10_001) {
@@ -206,14 +202,23 @@ function expectNotice(text: string) {
 it('开始、暂停和继续只更新同一条提示，结束确认后使用最终时长与奖励', async () => {
   await open();
   expect(document.querySelector('.n-message')).toBeNull();
+  expect(page!.find('.focus-dock.start-dock').exists()).toBe(true);
   await click('开始专注');
   expectNotice('已开始专注');
+  const dock = page!.get('.focus-dock');
+  expect(dock.text()).toContain('自由专注');
+  expect(dock.find('details').exists()).toBe(false);
+  expect(dock.get('.dock-toggle').attributes('title')).toBe('暂停');
+  expect(dock.text()).toContain('结束并记录');
+  expect(page!.find('[aria-label="计时模式"]').exists()).toBe(false);
   await advance(3000);
   await click('暂停');
   expectNotice('已暂停计时');
+  expect(dock.get('.dock-toggle').attributes('title')).toBe('继续');
   await click('继续');
   expectNotice('已继续计时');
   await click('结束并记录');
+  expect(page!.find('.focus-dock').exists()).toBe(false);
   expectNotice('已继续计时');
   await click('稍后');
   expectNotice('本轮专注已保留，可稍后继续确认');
@@ -225,9 +230,57 @@ it('开始、暂停和继续只更新同一条提示，结束确认后使用最�
   expect(page!.get('.focus-footer').text()).not.toContain('本轮完成');
 });
 
+it('启动条默认收起，任务条件不满足时仅在点击开始后提示，重复点击不堆叠', async () => {
+  await open();
+  const dock = page!.get('.start-dock');
+  expect(dock.text()).toContain('正向计时');
+  expect(dock.text()).toContain('自由专注');
+  expect(document.querySelector('.start-panel')).toBeNull();
+  await pickMode('多任务');
+  await click('完成');
+  expect(document.querySelector('.start-panel')).toBeNull();
+  expect(document.querySelector('.n-message')).toBeNull();
+  expect(dock.text()).toContain('多任务');
+  await select('algorithms');
+  const panel = await openPicker('tasks');
+  await new DOMWrapper(panel).trigger('keydown', { key: 'Escape' });
+  expect(document.activeElement).toBe(dock.get('[data-picker="tasks"]').element);
+  await click('开始专注');
+  await click('开始专注');
+  expectNotice('多任务模式下，请至少选择两个父任务。');
+  expect(page!.get('.focus-card').text()).not.toContain('至少选择');
+  expect(stored().round).toBeNull();
+  await select('fundamentals');
+  await click('完成');
+  expect(dock.get('.count').text()).toBe('2 项');
+  await click('开始专注');
+  expectNotice('已开始专注');
+});
+
+it('清空自定义分钟只在启动时提示，选择预设后可直接开始', async () => {
+  await open();
+  await pickMode('番茄倒计时');
+  const input = new DOMWrapper(
+    document.querySelector<HTMLInputElement>('input[aria-label="自定义分钟"]')!,
+  );
+  await input.setValue('');
+  await input.trigger('blur');
+  await click('完成');
+  expect(document.querySelector('.n-message')).toBeNull();
+  await click('开始专注');
+  expectNotice('请输入正整数分钟。');
+  expect(stored().round).toBeNull();
+  await openPicker('mode');
+  await click('35 分');
+  await click('完成');
+  await click('开始专注');
+  expectNotice('已开始专注');
+  expect(page!.get('[role="timer"]').text()).toBe('35:00');
+});
+
 it('单任务倒计时到点只提示一次，恢复页面不回放保存结果', async () => {
   await open();
-  await click('番茄倒计时');
+  await pickMode('番茄倒计时');
   expect(document.querySelector('.n-message')).toBeNull();
   await click('开始专注');
   await advance(25 * minuteMs);
@@ -296,17 +349,18 @@ it('账号同步不提示开始，操作失败不误报成功，倒计时等待�
 
 it('默认单任务，可自由专注或选择一个任务，确认后才生成记录', async () => {
   await open();
+  await openPicker('tasks');
   expect(button('单任务').getAttribute('aria-pressed')).toBe('true');
   expect(button('多任务').getAttribute('aria-pressed')).toBe('false');
   expect(page!.find('select').exists()).toBe(false);
-  expect(page!.getComponent(NSelect).props('options')).toEqual([
+  expect(await taskOptions()).toEqual([
     { label: '自由专注', value: '' },
     ...testTasks.map(({ id, title }) => ({ label: title, value: id })),
   ]);
-  expect(page!.getComponent(NSelect).props('value')).toBe('');
+  expect(page!.get('.selection').text()).toBe('自由专注');
   await click('开始专注');
   expect(roundSummary()).toEqual({ title: '自由专注', items: [] });
-  expect(page!.findComponent(NSelect).exists()).toBe(false);
+  expect(page!.find('[data-picker="tasks"]').exists()).toBe(false);
   await advance(2000);
   await click('结束并记录');
   expect(stored().records).toHaveLength(0);
@@ -322,7 +376,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
   await click('结束并记录');
   await setDuration('minutes', '4');
   await click('保存记录');
-  expect(page!.getComponent(NSelect).props('value')).toBe('fundamentals');
+  expect(page!.get('.selection').text()).toBe('复习八股');
   expect(allocation()).toBeNull();
   expect(stored().records[0]).toMatchObject({
     task: { id: 'fundamentals', title: '复习八股' },
@@ -335,7 +389,7 @@ it('默认单任务，可自由专注或选择一个任务，确认后才生成�
   ]);
 
   await select('');
-  expect(page!.getComponent(NSelect).props('value')).toBe('');
+  expect(page!.get('.selection').text()).toBe('自由专注');
   expect(stored().selectedTaskId).toBeUndefined();
 });
 
@@ -465,7 +519,11 @@ it('可取消本轮子任务，零项禁止开始，一项仍计入父任务', a
   expect(subtask('复习八股').element).toHaveProperty('checked', true);
   await subtask('刷算法题').setValue(false);
   await subtask('复习八股').setValue(false);
-  expect(button('开始专注').disabled).toBe(true);
+  expect(button('开始专注').disabled).toBe(false);
+  await click('开始专注');
+  expectNotice('请至少选择一项子任务。');
+  expect(stored().round).toBeNull();
+  await openPicker('tasks');
   await subtask('复习八股').setValue(true);
   await click('开始专注');
   expect(roundSummary()).toEqual({ title: project.title, items: ['复习八股'] });
@@ -480,7 +538,8 @@ it('恢复先前选中的子任务时，显示父任务且只勾选该子任务'
   seedGroup(taskIds.slice(0, 2));
   writeFocusSession({ ...readFocusSession(), selectedTaskId: 'algorithms' });
   await open();
-  expect(page!.getComponent(NSelect).props('value')).toBe(project.id);
+  expect(page!.get('.selection').text()).toBe(project.title);
+  await openPicker('tasks');
   expect(stored().selectedTaskId).toBe(project.id);
   expect(subtask('刷算法题').element).toHaveProperty('checked', true);
   expect(subtask('复习八股').element).toHaveProperty('checked', false);
@@ -515,7 +574,7 @@ it('父任务没有待办子任务时直接记录父任务时长', async () => {
   }
   await open();
   await select(project.id);
-  expect(page!.find('.focus-subtasks').exists()).toBe(false);
+  expect(document.querySelector('.focus-subtask-options')).toBeNull();
   await click('开始专注');
   expect(roundSummary()).toEqual({ title: project.title, items: [] });
   await advance(5000);
@@ -552,7 +611,7 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   await select(project.id);
   const selectedTitles = testTasks.map(({ title }) => title);
   await click('开始专注');
-  expect(page!.findComponent(NSelect).exists()).toBe(false);
+  expect(page!.find('[data-picker="tasks"]').exists()).toBe(false);
   expect(roundSummary()).toEqual({ title: project.title, items: selectedTitles });
   await advance(7000);
   await click('暂停');
@@ -613,7 +672,7 @@ it('倒计时自然结束按准确到点时间计算，提前结束不奖励，�
   seedGroup(taskIds.slice(0, 2));
   await open();
   await select(project.id);
-  await click('番茄倒计时');
+  await pickMode('番茄倒计时');
   await click('开始专注');
   const openedAt = Date.now();
   await advance(26 * minuteMs);
@@ -966,6 +1025,37 @@ it('游客补选的任务被删除时保留草稿，撤销补选后可重试', a
   expect(stored().records[0].allocations).toHaveLength(2);
 });
 
+it('控制条按实际参与项计数，展开查看分组和直接计时任务，关闭不改变本轮', async () => {
+  seedGroup(['algorithms', 'fundamentals']);
+  await open();
+  await pickMode('多任务');
+  await select(project.id);
+  await select('interviews');
+  await nextTick();
+  await subtask('刷算法题').setValue(false);
+  await click('开始专注');
+  const round = stored().round;
+  const details = page!.get<HTMLDetailsElement>('.focus-dock details');
+  const trigger = details.get('summary');
+  expect(trigger.get('.task-names').text()).toBe('项目练习 · 整理面经');
+  expect(trigger.get('.task-count').text()).toBe('2 项任务');
+  expect(details.element.open).toBe(false);
+  await trigger.trigger('click');
+  expect(details.element.open).toBe(true);
+  expect(details.findAll('.focus-task-summary-heading').map((group) => group.text())).toEqual([
+    '项目练习复习八股',
+    '整理面经直接计时',
+  ]);
+  await details.trigger('keydown', { key: 'Escape' });
+  expect(details.element.open).toBe(false);
+  expect(document.activeElement).toBe(trigger.element);
+  await trigger.trigger('click');
+  await details.trigger('toggle');
+  await page!.get('[role="timer"]').trigger('pointerdown');
+  expect(details.element.open).toBe(false);
+  expect(stored().round).toEqual(round);
+});
+
 it('多任务独立记忆，分组全选、补选、刷新和保存仍对应原父任务', async () => {
   seedGroup(['algorithms', 'fundamentals']);
   const resume = { id: 'resume', title: '简历' };
@@ -973,17 +1063,28 @@ it('多任务独立记忆，分组全选、补选、刷新和保存仍对应原�
   seedTask({ ...testTasks[2], ...{ parentId: resume.id } });
   await open();
   await select(project.id);
-  await click('多任务');
-  expect(button('开始专注').disabled).toBe(true);
-  page!.getComponent(NSelect).vm.$emit('update:value', [project.id, resume.id]);
+  await pickMode('多任务');
+  expect(button('开始专注').disabled).toBe(false);
+  await click('开始专注');
+  expectNotice('多任务模式下，请至少选择两个父任务。');
+  expect(stored().round).toBeNull();
+  await openPicker('tasks');
+  await select(project.id);
+  await select(resume.id);
   await nextTick();
-  expect(page!.findAll('.task-group')).toHaveLength(2);
-  await page!.get('.group-toggle input').setValue(false);
-  expect(button('开始专注').disabled).toBe(true);
+  expect(document.querySelectorAll('.parent-option input:checked')).toHaveLength(2);
+  await new DOMWrapper(document.querySelector<HTMLInputElement>('.group-toggle input')!).setValue(
+    false,
+  );
+  expect(button('开始专注').disabled).toBe(false);
+  await click('开始专注');
+  expectNotice(`请为「${project.title}」至少勾选一项子任务。`);
+  expect(stored().round).toBeNull();
+  await openPicker('tasks');
   await subtask('刷算法题').setValue(true);
-  await click('单任务');
+  await pickMode('单任务');
   expect(stored().selectedTaskId).toBe(project.id);
-  await click('多任务');
+  await pickMode('多任务');
   expect(stored().multiExcludedSubtaskIds).toEqual(['fundamentals']);
   await click('开始专注');
   expect(stored().round?.tasks?.map((task) => task.parentTask?.id)).toEqual([
@@ -1025,9 +1126,9 @@ it('多任务独立记忆，分组全选、补选、刷新和保存仍对应原�
 
 it('多任务倒计时自然结束保留直接计时的父任务并进入结算', async () => {
   await open();
-  await click('番茄倒计时');
-  await click('多任务');
-  page!.getComponent(NSelect).vm.$emit('update:value', taskIds.slice(0, 2));
+  await pickMode('番茄倒计时');
+  await pickMode('多任务');
+  for (const id of taskIds.slice(0, 2)) await select(id);
   await nextTick();
   await click('开始专注');
   await advance(25 * 60000);
