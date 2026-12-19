@@ -21,6 +21,7 @@ import {
   type Notebook,
   type NotebookCollection,
   type NotebookProblemInput,
+  type NotebookProblemPatch,
   type NotebookProgressChange,
 } from './repository';
 
@@ -30,7 +31,7 @@ interface NotebookQueryOptions {
   includeTypes?: boolean;
 }
 
-const empty: NotebookCollection = { version: 1, items: [], problemTypes: [] };
+const empty: NotebookCollection = { version: 2, items: [], problemTypes: [] };
 const notebookIdFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function summary(book: Notebook): NotebookSummary {
@@ -105,7 +106,7 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
           ...type,
           problemCount: local.value.items.reduce(
             (total, book) =>
-              total + book.problems.filter((problem) => problem.typeId === type.id).length,
+              total + book.problems.filter((problem) => problem.typeIds.includes(type.id)).length,
             0,
           ),
         })),
@@ -180,6 +181,31 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
     return result;
   }
 
+  const writes = new Map<string, Promise<void>>();
+  function updateProblem(id: string, problemId: string, patch: NotebookProblemPatch) {
+    const account = identity.value;
+    const save = async () => {
+      if (account !== identity.value) throw new Error('登录状态已变化，请重试');
+      await change(
+        () => {
+          local.value = repository.updateProblem(id, problemId, patch);
+        },
+        async () => {
+          await personalApi.updateProblem(id, problemId, patch);
+        },
+        patch.typeIds
+          ? [(scope) => personalKeys.notebook(scope, id), personalKeys.types]
+          : [(scope) => personalKeys.notebook(scope, id)],
+      );
+    };
+    // Serialize complete tag selections, even when the popover has already closed.
+    const pending = (writes.get(problemId) ?? Promise.resolve()).then(save, save);
+    writes.set(problemId, pending);
+    return pending.finally(() => {
+      if (writes.get(problemId) === pending) writes.delete(problemId);
+    });
+  }
+
   const notebookLists = [personalKeys.notebooks, personalKeys.details];
 
   return {
@@ -233,6 +259,7 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
         [...notebookLists, personalKeys.types],
       );
     },
+    updateProblem,
     updateProblemProgress(id: string, problemId: string, progress: NotebookProgressChange) {
       return change(
         () => {
@@ -248,10 +275,9 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
       return change(
         () => {
           local.value = repository.addProblemType(name);
+          return local.value.problemTypes.at(-1)!.id;
         },
-        async () => {
-          await personalApi.createType(name);
-        },
+        async () => (await personalApi.createType(name)).id,
         [personalKeys.types],
       );
     },

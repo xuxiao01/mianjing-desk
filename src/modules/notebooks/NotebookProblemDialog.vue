@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NModal, NSelect } from 'naive-ui';
+import { NButton, NForm, NFormItem, NInput, NModal } from 'naive-ui';
 import { X } from 'lucide-vue-next';
-import { parseLeetCodeProblemUrl, readPastedProblemLink } from './problemLink';
+import ProblemTypePicker from './ProblemTypePicker.vue';
+import {
+  inferLeetcodeNumber,
+  parseLeetcodeNumber,
+  parseLeetCodeProblemUrl,
+  readPastedProblemLink,
+} from './problemLink';
 import {
   NOTEBOOK_PROBLEM_TITLE_MAX_LENGTH,
   type NotebookProblemInput,
@@ -12,10 +18,13 @@ import {
 const props = defineProps<{
   types: NotebookProblemType[];
   width: number;
+  createType: (name: string) => Promise<string>;
   save: (problem: NotebookProblemInput) => Promise<void>;
 }>();
 const emit = defineEmits<{ close: [] }>();
-const draft = reactive<NotebookProblemInput>({ title: '', url: '', typeId: null });
+const draft = reactive({ title: '', url: '', typeIds: [] as string[] });
+const manualNumber = ref<string>();
+const creatingType = ref(false);
 const titleInput = ref<InstanceType<typeof NInput>>();
 const urlInput = ref<InstanceType<typeof NInput>>();
 const linkAnchor = ref<HTMLAnchorElement>();
@@ -23,8 +32,19 @@ const pastedLink = ref<ReturnType<typeof readPastedProblemLink>>(null);
 const editingLink = ref(true);
 const pending = ref(false);
 const error = ref('');
-const selectOpen = ref(false);
-const options = computed(() => props.types.map(({ id, name }) => ({ value: id, label: name })));
+const numberText = computed({
+  get: () =>
+    manualNumber.value ??
+    String(
+      inferLeetcodeNumber(
+        draft.title,
+        pastedLink.value?.url === draft.url.trim() ? pastedLink.value.text : '',
+      ) ?? '',
+    ),
+  set: (value: string) => {
+    manualNumber.value = value;
+  },
+});
 
 const previewLink = computed(() => {
   if (editingLink.value) return null;
@@ -47,8 +67,7 @@ function handleEscape(event: KeyboardEvent) {
   if (event.isComposing) return;
   event.stopPropagation();
   event.preventDefault();
-  if (selectOpen.value) selectOpen.value = false;
-  else close();
+  close();
 }
 
 async function pasteLink(event: ClipboardEvent) {
@@ -72,11 +91,15 @@ async function editLink() {
 }
 
 async function submit() {
-  if (pending.value || selectOpen.value) return;
+  if (pending.value || creatingType.value) return;
   pending.value = true;
   error.value = '';
   try {
-    await props.save({ ...draft });
+    await props.save({
+      ...draft,
+      typeIds: [...draft.typeIds],
+      leetcodeNumber: parseLeetcodeNumber(numberText.value),
+    });
     emit('close');
   } catch (failure) {
     error.value = (failure as Error).message;
@@ -102,7 +125,7 @@ async function submit() {
       role="dialog"
       aria-modal="true"
       aria-label="添加题目"
-      @keydown.esc.capture="handleEscape"
+      @keydown.esc="handleEscape"
     >
       <header>
         <h2>添加题目</h2>
@@ -124,6 +147,14 @@ async function submit() {
             :maxlength="NOTEBOOK_PROBLEM_TITLE_MAX_LENGTH"
             :input-props="{ id: 'notebook-problem-title', 'aria-required': true }"
             placeholder="例如：两数之和"
+          />
+        </NFormItem>
+        <NFormItem label="力扣序号（选填）" :label-props="{ for: 'notebook-leetcode-number' }">
+          <NInput
+            v-model:value="numberText"
+            clearable
+            placeholder="例如 141，可从题目名自动识别"
+            :input-props="{ id: 'notebook-leetcode-number', inputmode: 'numeric' }"
           />
         </NFormItem>
         <NFormItem
@@ -160,23 +191,29 @@ async function submit() {
             @paste="pasteLink"
           />
         </NFormItem>
-        <NFormItem label="题目类型（选填）" :label-props="{ for: 'notebook-problem-type' }">
-          <NSelect
-            v-model:value="draft.typeId"
-            v-model:show="selectOpen"
-            :options="options"
-            :disabled="pending || (!options.length && draft.typeId === null)"
-            :virtual-scroll="false"
-            :input-props="{ id: 'notebook-problem-type', 'aria-label': '题目类型（选填）' }"
-            :placeholder="options.length ? '选择题目类型' : '暂无题目类型'"
-            filterable
-            clearable
+        <NFormItem
+          label="题目类型（选填，最多 3 个）"
+          :label-props="{ for: 'notebook-problem-type' }"
+        >
+          <ProblemTypePicker
+            form
+            label="选择题目类型"
+            :types="types"
+            :value="draft.typeIds"
+            :create-type="createType"
+            :disabled="pending"
+            @change="draft.typeIds = $event"
+            @creating="creatingType = $event"
           />
         </NFormItem>
         <p v-if="error" class="notebook-form-error" role="alert">{{ error }}</p>
         <footer>
           <NButton :disabled="pending" @click="close">取消</NButton>
-          <NButton type="primary" attr-type="submit" :disabled="pending" :loading="pending"
+          <NButton
+            type="primary"
+            attr-type="submit"
+            :disabled="pending || creatingType"
+            :loading="pending"
             >添加</NButton
           >
         </footer>
@@ -185,38 +222,9 @@ async function submit() {
   </NModal>
 </template>
 
-<style scoped src="./notebook-dialog.css">
-.notebook-link-preview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-  min-height: 38px;
-  padding: 0 11px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-}
-.notebook-link-preview a {
-  min-width: 0;
-  overflow: hidden;
-  color: #1d4ed8;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.notebook-link-preview .n-button {
-  flex-shrink: 0;
-}
-</style>
+<style scoped src="./notebook-dialog.css"></style>
 
 <style scoped>
-.notebook-problem-dialog {
-  max-height: none;
-  overflow: visible;
-}
 .notebook-link-preview {
   display: flex;
   align-items: center;

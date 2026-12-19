@@ -88,15 +88,27 @@ export function draftFocusDuration(elapsedMs: number): FocusDurationDraft {
   return { hours: String(Math.floor(total / 60)), minutes: String(total % 60) };
 }
 
-export function resolveFocusDuration(draft: FocusDurationDraft, elapsedMs: number) {
-  if (!/^\d+$/.test(draft.hours) || !/^\d+$/.test(draft.minutes)) return null;
+type DurationResult =
+  | { elapsedMs: number; error?: never; field?: never }
+  | { elapsedMs: null; error: string; field: 'hours' | 'minutes' };
+
+export function resolveFocusDuration(draft: FocusDurationDraft, elapsedMs: number): DurationResult {
+  if (!/^\d+$/.test(draft.hours))
+    return { elapsedMs: null, field: 'hours', error: '小时请输入非负整数，例如 0 或 1。' };
   const minutes = Number(draft.minutes);
-  if (minutes >= 60) return null;
+  if (!/^\d+$/.test(draft.minutes) || minutes >= 60) {
+    const value = draft.minutes ? '，当前为「' + draft.minutes + '」' : '';
+    return { elapsedMs: null, field: 'minutes', error: '分钟需为 0–59 的整数' + value + '。' };
+  }
   const total = Number(draft.hours) * 60 + minutes;
   const original = draft.legacyElapsedMs ?? elapsedMs;
   // Reopening the editor or returning to its original value must preserve the measured time.
-  if (total === roundedMinutes(original)) return original;
-  return isFocusMinutes(total) ? total * minuteMs : null;
+  if (total === roundedMinutes(original)) return { elapsedMs: original };
+  if (total === 0)
+    return { elapsedMs: null, field: 'minutes', error: '修改后的用时至少为 1 分钟。' };
+  if (!isFocusMinutes(total))
+    return { elapsedMs: null, field: 'hours', error: '小时数过大，请重新输入。' };
+  return { elapsedMs: total * minuteMs };
 }
 
 export function isFocusTaskSnapshot(value: unknown): value is FocusTaskSnapshot {

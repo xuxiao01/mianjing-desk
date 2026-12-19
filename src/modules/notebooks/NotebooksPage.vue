@@ -197,6 +197,8 @@ watch(
           :types="store.problemTypes.value"
           :count-dialog-width="layoutConfig.countDialogWidth"
           :search-blocked="Boolean(problemNotebookId || editor || confirming)"
+          :create-type="store.addProblemType"
+          :update-problem="store.updateProblem"
           :update-progress="store.updateProblemProgress"
         />
         <section v-else class="notebook-empty notebook-content-empty">
@@ -248,6 +250,7 @@ watch(
     <NotebookProblemDialog
       v-if="problemNotebookId"
       :types="store.problemTypes.value"
+      :create-type="store.addProblemType"
       :width="layoutConfig.problemDialogWidth"
       :save="saveProblem"
       @close="closeProblemEditor"

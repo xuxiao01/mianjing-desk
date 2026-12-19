@@ -573,7 +573,7 @@ describe('题本内的力扣链接及本地类型', () => {
     expect(repo.read().problemTypes).toEqual([localType]);
 
     await click('删除：双指针');
-    expect(document.body.textContent).toContain('将清除 2 道题目的类型');
+    expect(document.body.textContent).toContain('将从 2 道题目中移除此标签');
     await click('取消');
     expect(removed).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.querySelector('.n-dialog')).toBeNull());
@@ -589,14 +589,10 @@ describe('题本内的力扣链接及本地类型', () => {
     await click('添加题目');
     await fillInput('#notebook-problem-title', '两数之和');
     await fillInput('#notebook-problem-url', problemUrl);
-    document.querySelector<HTMLElement>('[role="dialog"] .n-base-selection-label')!.click();
+    await click('选择题目类型');
+    document.querySelector<HTMLInputElement>('.type-choice input')!.click();
     await settle();
-    const option = [...document.querySelectorAll<HTMLElement>('.n-base-select-option')].find(
-      (el) => el.textContent?.trim() === localType.name,
-    );
-    expect(option).toBeTruthy();
-    option!.click();
-    await settle();
+    await click('完成');
     await click('添加');
     expect(wrapper.get('.notebook-problem-type').text()).toBe(localType.name);
     expect(repo.read().problemTypes).toEqual([localType]);
@@ -618,7 +614,14 @@ describe('刷题本进度与筛选', () => {
 
   async function choose(menu: string, option: string) {
     await click(menu);
-    await click(option);
+    if (menu === '筛选题目类型') {
+      const target = [...document.querySelectorAll<HTMLButtonElement>('.filter-choice')].find(
+        (el) => el.textContent?.trim() === option,
+      );
+      expect(target, option).toBeTruthy();
+      target!.click();
+      await settle();
+    } else await click(option);
   }
 
   async function chooseMastery(title: string, label: string) {
@@ -630,6 +633,123 @@ describe('刷题本进度与筛选', () => {
     option!.click();
     await settle();
   }
+
+  const choice = (name: string) =>
+    document.querySelector<HTMLInputElement>('.type-choice input[aria-label="' + name + '"]')!;
+  it('未分类旧题在筛选中可连续勾选和新建，最多三项，筛选能命中第三项', async () => {
+    const book = repo.create('算法').notebook;
+    for (const name of ['链表', '数组', '排序']) repo.addProblemType(name);
+    addProblem(book.id, '环形链表');
+    addProblem(book.id, '两数之和');
+    await boot('/notebooks/' + book.id);
+    await choose('筛选题目类型', '未分类');
+    await click('修改「环形链表」的题目类型');
+    choice('链表').click();
+    await settle();
+    choice('数组').click();
+    await settle();
+    await fillInput('.type-search input', '快慢指针');
+    await click('新建「快慢指针」');
+    expect(choice('排序').disabled).toBe(true);
+    expect(choice('快慢指针').checked).toBe(true);
+    await click('完成');
+    expect(titles()).toEqual(['两数之和']);
+    await choose('筛选题目类型', '快慢指针');
+    expect(titles()).toEqual(['环形链表']);
+    await click('修改「环形链表」的题目类型');
+    await click('清空');
+    expect(repo.read().items[0]!.problems[0]!.typeIds).toEqual([]);
+  });
+  it('行内修改、取消和清空力扣序号，搜索也能命中手动录入的编号', async () => {
+    const book = repo.create('算法').notebook;
+    addProblem(book.id, '环形链表');
+    addProblem(book.id, '两数之和');
+    await boot('/notebooks/' + book.id);
+    const cell = () => wrapper.get('.leetcode-number');
+    const edit = async (value: string) => {
+      await cell().trigger('click');
+      await wrapper.get('.number-input').setValue(value);
+    };
+    await edit('141');
+    await wrapper.get('.number-input').trigger('keydown', { key: 'Enter' });
+    await settle();
+    expect(cell().text()).toBe('141');
+    await fillInput('input[placeholder*="搜索题目"]', '141');
+    expect(titles()).toEqual(['环形链表']);
+    await edit('142');
+    await wrapper.get('.number-input').trigger('keydown', { key: 'Escape' });
+    await settle();
+    expect(cell().text()).toBe('141');
+    await edit('');
+    await wrapper.get('.number-input').trigger('blur');
+    await settle();
+    expect(repo.read().items[0]!.problems[0]!.leetcodeNumber).toBeNull();
+    expect(titles()).toEqual([]);
+  });
+  it('云端连续勾选按次序提交，保存失败回退到最后成功的选择', async () => {
+    const book = repo.create('算法').notebook;
+    const problem = addProblem(book.id, '两数之和');
+    const types = ['数组', '哈希'].map((name) => ({
+      name,
+      id: crypto.randomUUID(),
+      problemCount: 0,
+    }));
+    vi.spyOn(personalApi, 'types').mockResolvedValue(types);
+    vi.spyOn(personalApi, 'notebook').mockImplementation(async () => ({
+      ...book,
+      problemCount: 1,
+      problems: [{ ...problem }],
+    }));
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const update = vi
+      .spyOn(personalApi, 'updateProblem')
+      .mockImplementationOnce(async (_id, _problemId, patch) => {
+        await pending;
+        Object.assign(problem, patch, { typeId: types[0]!.id });
+        return problem;
+      })
+      .mockRejectedValueOnce(new Error('修改失败'));
+    identity.value = admin;
+    await boot('/notebooks/' + book.id);
+    await vi.waitFor(() => expect(wrapper.find('.type-trigger').exists()).toBe(true));
+    await click('修改「两数之和」的题目类型');
+    choice('数组').click();
+    await settle();
+    choice('哈希').click();
+    await settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(wrapper.findAll('.type-tags .notebook-problem-type')).toHaveLength(2);
+    release();
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith(book.id, problem.id, {
+        typeIds: types.map((t) => t.id),
+      }),
+    );
+    await vi.waitFor(() => expect(wrapper.get('.type-tags').text()).toBe('数组'));
+    expect(document.body.textContent).toContain('修改失败');
+  });
+  it('新建时自动识别明确编号，冲突留空，手动修改优先', async () => {
+    const book = repo.create('算法').notebook;
+    await boot('/notebooks/' + book.id);
+    await click('添加题目');
+    const number = () =>
+      document.querySelector<HTMLInputElement>('#notebook-leetcode-number')!.value;
+    await fillInput('#notebook-problem-title', '215. 数组');
+    expect(number()).toBe('215');
+    await fillInput('#notebook-problem-title', '215. 数组（LeetCode #141）');
+    expect(number()).toBe('');
+    await fillInput('#notebook-leetcode-number', '123');
+    await fillInput('#notebook-problem-title', '1. 两数之和');
+    await fillInput('#notebook-problem-url', url);
+    await click('添加');
+    expect(repo.read().items[0]!.problems[0]).toMatchObject({
+      title: '1. 两数之和',
+      leetcodeNumber: 123,
+    });
+  });
 
   it('游客可计次、评定、清空和刷新恢复，打开原题不会计次', async () => {
     const book = repo.create('算法').notebook;
@@ -725,7 +845,11 @@ describe('刷题本进度与筛选', () => {
     expect(
       [...typeMenu.querySelectorAll('.filter-choice')].map((option) => option.textContent?.trim()),
     ).toEqual(['全部题目类型', '数组', '栈', '未分类']);
-    await click('数组');
+    const arrayOption = [...typeMenu.querySelectorAll<HTMLButtonElement>('.filter-choice')].find(
+      (button) => button.textContent?.trim() === '数组',
+    );
+    arrayOption!.click();
+    await settle();
     expect(numbers()).toEqual(['2', '3']);
     await choose('筛选刷题次数', '2 次及以上');
     expect(titles()).toEqual(['三数之和']);

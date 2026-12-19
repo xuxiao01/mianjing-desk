@@ -372,6 +372,69 @@ it('单任务用时可补长，无效输入不能提交，关闭和刷新保留�
   expect(page!.get('.focus-metrics').text()).toContain('26 分钟');
 });
 
+it('编辑小时和分钟时选中旧值，错误定位到对应字段，修正后可保存', async () => {
+  await openAllocation(taskIds.slice(0, 2), 95 * minuteMs + 123);
+  durationReadout().click();
+  await nextTick();
+  const input = durationField('minutes');
+  input.focus();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 2]);
+  // A click inside an existing selection would otherwise collapse it after the click handler.
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+  input.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  input.setSelectionRange(2, 2);
+  input.click();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 2]);
+  await setDuration('minutes', '3535');
+  expect(button('保存记录').disabled).toBe(true);
+  expect(durationField('hours').getAttribute('aria-invalid')).toBe('false');
+  expect(document.getElementById('focus-record-duration-error')?.textContent).toContain('3535');
+  await setDuration('minutes', ' ３５ ');
+  expect(input.value).toBe('35');
+  expect(button('保存记录').disabled).toBe(false);
+  await click('保存记录');
+  expect(stored().records[0].elapsedMs).toBe(95 * minuteMs + 123);
+});
+
+it('重新打开无效草稿后，输入第一位有效数字不会提前关闭编辑器', async () => {
+  await openAllocation(taskIds.slice(0, 2));
+  await setDuration('hours', '1');
+  await setDuration('minutes', '8535');
+  await click('稍后');
+  await vi.waitFor(() => expect(durationField('minutes')).toBeNull());
+  await click('继续分配');
+  await setDuration('minutes', '3');
+  expect(durationField('minutes')?.value).toBe('3');
+  await setDuration('minutes', '35');
+  await confirmDuration();
+  expect(durationReadout().textContent?.trim()).toBe('1 小时 35 分钟');
+  await click('保存记录');
+  expect(stored().records[0].elapsedMs).toBe(95 * minuteMs);
+});
+
+it('两项分配中锁定 0% 后可在自动补足项旁解锁，保持正在调整的任务和比例', async () => {
+  await openAllocation(taskIds.slice(0, 2));
+  moveSlider(0);
+  releaseSlider();
+  await nextTick();
+  expect(button('解锁此项')).toBeDefined();
+  pick('fundamentals').click();
+  await nextTick();
+  expect(slider().disabled).toBe(true);
+  expect(button('保存记录').disabled).toBe(false);
+  await click('解锁另一项');
+  expect(shares()).toEqual([0, 100]);
+  expect(slider().disabled).toBe(false);
+  expect(pick('fundamentals').getAttribute('aria-pressed')).toBe('true');
+  moveSlider(75);
+  releaseSlider();
+  await nextTick();
+  expect(shares()).toEqual([25, 75]);
+  await click('解锁此项');
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
+});
+
 it('单任务直接编辑用时，支持撤销和键盘确认', async () => {
   await open();
   await click('开始专注');

@@ -354,11 +354,18 @@ it('仅有一个父任务时直接展示各段的分钟时长，保留极短任�
   const taskStats = page.get('[aria-labelledby="child-stats-heading"]');
   const ring = taskStats.get<HTMLElement>('.task-stats-ring');
   expect(ring.attributes('aria-label')).toBe('项目 · 2 小时 50 分钟');
-  expect(ring.findAll('svg path')).toHaveLength(4);
+  const slices = ring.findAll('svg path');
+  expect(slices.map((slice) => slice.attributes('fill'))).toEqual([
+    '#516bcd',
+    '#249f92',
+    '#e79052',
+    '#996dc4',
+  ]);
+  for (const slice of slices) expect(slice.attributes('d')).not.toMatch(/NaN|Infinity/);
   expect(taskStats.findAll('.task-stats-share').at(-1)?.text()).toBe('<0.1%');
-  expect(page.find('[aria-labelledby="task-stats-heading"] .task-stats-ring circle').exists()).toBe(
-    true,
-  );
+  const circle = page.get('[aria-labelledby="task-stats-heading"] .task-stats-ring circle');
+  expect(circle.attributes('stroke')).toBe('#516bcd');
+  expect(circle.attributes('stroke-width')).toBe('49');
   expect(taskStats.findAll('.task-stats-time').map((row) => row.text())).toEqual([
     '1 小时 8 分钟',
     '1 小时 4 分钟',
@@ -366,6 +373,35 @@ it('仅有一个父任务时直接展示各段的分钟时长，保留极短任�
     '不足 1 分钟',
   ]);
   expect(taskStats.find('.task-stats-back').exists()).toBe(false);
+});
+
+it('点击子任务扇区与图例可切换高亮，点击父任务扇区会切换明细并记住选择', async () => {
+  const project = { id: 'project', title: '项目' };
+  seed('a', now.getTime(), 30 * minuteMs, {
+    parentTask: project,
+    task: { id: 'a', title: '设计' },
+  });
+  seed('b', now.getTime(), 10 * minuteMs, {
+    parentTask: project,
+    task: { id: 'b', title: '开发' },
+  });
+  seed('c', now.getTime(), 20 * minuteMs, {
+    parentTask: { id: 'resume', title: '简历' },
+    task: { id: 'c', title: '校对' },
+  });
+  await openStats();
+  const child = page.get('[aria-labelledby="child-stats-heading"]');
+  const title = () => child.get('.task-stats-ring-title').text();
+  await child.get('.task-stats-ring path').trigger('click');
+  expect(title()).toBe('设计');
+  expect(child.get('.task-stats-ring-total').text()).toBe('30分');
+  await child.get('.task-stats-row[aria-pressed="true"]').trigger('click');
+  expect(title()).toBe('项目');
+  const parent = page.get('[aria-labelledby="task-stats-heading"]');
+  await parent.findAll('.task-stats-ring path')[1]!.trigger('click');
+  expect(title()).toBe('简历');
+  expect(child.text()).toContain('校对');
+  expect(readFocusStatsParent('local')).toBe('task:resume');
 });
 
 it('详情保留直接计时和未分项的历史用时', async () => {

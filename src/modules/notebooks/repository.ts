@@ -1,5 +1,5 @@
 import { DEFAULT_NOTEBOOK_COVER, isNotebookCover, type NotebookCover } from './notebookCovers';
-import { parseLeetCodeProblemUrl } from './problemLink';
+import { inferLeetcodeNumber, isLeetcodeNumber, parseLeetCodeProblemUrl } from './problemLink';
 
 export const NOTEBOOK_STORAGE_KEY = 'mianjing.algorithm-notebooks.v1';
 export const NOTEBOOK_NAME_MAX_LENGTH = 100;
@@ -14,13 +14,21 @@ export type NotebookProgressChange =
   | { kind: 'count'; count: number }
   | { kind: 'mastery'; mastery: NotebookMastery | null };
 
+export const MAX_PROBLEM_TYPES = 3;
 export interface NotebookProblemInput {
   title: string;
   url: string;
-  typeId: string | null;
+  typeIds: string[];
+  leetcodeNumber: number | null;
 }
 
+export type NotebookProblemPatch = Partial<
+  Pick<NotebookProblemInput, 'typeIds' | 'leetcodeNumber'>
+>;
+type LegacyProblemInput = Pick<NotebookProblemInput, 'title' | 'url'> & { typeId: string | null };
+
 export interface NotebookProblem extends NotebookProblemInput {
+  typeId: string | null;
   id: string;
   practiceCount: number;
   mastery: NotebookMastery | null;
@@ -41,7 +49,7 @@ export interface Notebook {
 }
 
 export interface NotebookCollection {
-  version: 1;
+  version: 2;
   items: Notebook[];
   problemTypes: NotebookProblemType[];
 }
@@ -106,9 +114,9 @@ function decodeEntries<T>(
 }
 
 function decode(raw: string | null): NotebookCollection {
-  if (raw === null) return { version: 1, items: [], problemTypes: [] };
+  if (raw === null) return { version: 2, items: [], problemTypes: [] };
   const data = asRecord(JSON.parse(raw));
-  if (data.version !== 1) throw new Error('invalid');
+  if (data.version !== 1 && data.version !== 2) throw new Error('invalid');
   const typeNames = new Set<string>();
   const problemTypes = decodeEntries(
     data.problemTypes === undefined ? [] : data.problemTypes,
@@ -141,21 +149,33 @@ function decode(raw: string | null): NotebookCollection {
     const problems = decodeEntries(
       entry.problems === undefined ? [] : entry.problems,
       (problem, problemId) => {
-        const { title, url, typeId, practiceCount = 0, mastery = null } = problem;
+        const { title, url, typeId = null, practiceCount = 0, mastery = null } = problem;
+        const ids = data.version === 1 ? (typeId === null ? [] : [typeId]) : problem.typeIds;
+        const leetcodeNumber =
+          data.version === 1 && typeof title === 'string'
+            ? inferLeetcodeNumber(title)
+            : problem.leetcodeNumber;
         if (
           typeof title !== 'string' ||
           normalizeProblemTitle(title) !== title ||
           typeof url !== 'string' ||
           !isPracticeCount(practiceCount) ||
           !isMastery(mastery) ||
-          (typeId !== null && (typeof typeId !== 'string' || !typeIds.has(typeId)))
+          !Array.isArray(ids) ||
+          ids.length > MAX_PROBLEM_TYPES ||
+          new Set(ids).size !== ids.length ||
+          ids.some((id) => typeof id !== 'string' || !typeIds.has(id)) ||
+          (ids[0] ?? null) !== typeId ||
+          (leetcodeNumber !== null && !isLeetcodeNumber(leetcodeNumber))
         )
           throw new Error('invalid');
         return {
           id: problemId,
           title,
           url: normalizeProblemUrl(url),
-          typeId,
+          typeId: ids[0] ?? null,
+          typeIds: ids,
+          leetcodeNumber,
           practiceCount,
           mastery,
         };
@@ -170,7 +190,7 @@ function decode(raw: string | null): NotebookCollection {
       problems,
     };
   });
-  return { version: 1, items, problemTypes };
+  return { version: 2, items, problemTypes };
 }
 
 function requireNotebook(data: NotebookCollection, id: string) {
@@ -183,6 +203,14 @@ function requireProblemType(data: NotebookCollection, id: string) {
   const type = data.problemTypes.find((item) => item.id === id);
   if (!type) throw new Error('这个题目类型已不存在，请重新选择');
   return type;
+}
+
+function problemFields(data: NotebookCollection, ids: string[], leetcodeNumber: number | null) {
+  if (!Array.isArray(ids) || ids.length > MAX_PROBLEM_TYPES || new Set(ids).size !== ids.length)
+    throw new Error('最多选择 3 个不同的题目类型');
+  for (const id of ids) requireProblemType(data, id);
+  if (leetcodeNumber !== null && !isLeetcodeNumber(leetcodeNumber)) throw new Error('力扣序号无效');
+  return { typeIds: [...ids], typeId: ids[0] ?? null, leetcodeNumber };
 }
 
 function checkUniqueTypeName(data: NotebookCollection, name: string, id?: string) {
@@ -254,20 +282,39 @@ export function createNotebookRepository(
       data.items = data.items.filter((item) => item.id !== id);
       return write(data);
     },
-    addProblem(notebookId: string, input: NotebookProblemInput) {
+    addProblem(notebookId: string, input: NotebookProblemInput | LegacyProblemInput) {
       const title = normalizeProblemTitle(input.title);
       const url = normalizeProblemUrl(input.url);
       const data = read();
       const notebook = requireNotebook(data, notebookId);
-      if (input.typeId !== null) requireProblemType(data, input.typeId);
+      const ids = 'typeIds' in input ? input.typeIds : input.typeId === null ? [] : [input.typeId];
+      const number = 'leetcodeNumber' in input ? input.leetcodeNumber : inferLeetcodeNumber(title);
       notebook.problems.push({
         id: createId(),
         title,
         url,
-        typeId: input.typeId,
+        ...problemFields(data, ids, number),
         practiceCount: 0,
         mastery: null,
       });
+      notebook.updatedAt = now();
+      return write(data);
+    },
+    updateProblem(notebookId: string, problemId: string, patch: NotebookProblemPatch) {
+      const data = read();
+      const notebook = requireNotebook(data, notebookId);
+      const problem = notebook.problems.find((item) => item.id === problemId);
+      if (!problem) throw new Error('这道题目已不存在');
+      if (patch.typeIds === undefined && patch.leetcodeNumber === undefined)
+        throw new Error('至少提交一个修改字段');
+      Object.assign(
+        problem,
+        problemFields(
+          data,
+          patch.typeIds === undefined ? problem.typeIds : patch.typeIds,
+          patch.leetcodeNumber === undefined ? problem.leetcodeNumber : patch.leetcodeNumber,
+        ),
+      );
       notebook.updatedAt = now();
       return write(data);
     },
@@ -316,7 +363,8 @@ export function createNotebookRepository(
       data.problemTypes = data.problemTypes.filter((item) => item.id !== id);
       for (const notebook of data.items) {
         for (const problem of notebook.problems) {
-          if (problem.typeId === id) problem.typeId = null;
+          problem.typeIds = problem.typeIds.filter((typeId) => typeId !== id);
+          problem.typeId = problem.typeIds[0] ?? null;
         }
       }
       return write(data);

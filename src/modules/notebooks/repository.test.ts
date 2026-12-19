@@ -41,7 +41,7 @@ describe('本地做题本仓储', () => {
     expect(first.createdAt).toBe(first.updatedAt);
     expect(createNotebookRepository(() => storage).read().items).toEqual([second, first]);
     expect(JSON.parse(values.get(NOTEBOOK_STORAGE_KEY)!)).toEqual({
-      version: 1,
+      version: 2,
       items: [second, first],
       problemTypes: [],
     });
@@ -66,7 +66,7 @@ describe('本地做题本仓储', () => {
     expect(repo.remove(first.id).items).toEqual([second]);
     expect(repo.remove(second.id).items).toEqual([]);
     expect(JSON.parse(values.get(NOTEBOOK_STORAGE_KEY)!)).toEqual({
-      version: 1,
+      version: 2,
       items: [],
       problemTypes: [],
     });
@@ -90,7 +90,7 @@ describe('本地做题本仓储', () => {
     expect(() => repo.remove('missing')).toThrow('已不存在');
     expect(storage.setItem).not.toHaveBeenCalled();
   });
-  it.each(['{broken', 'null', '[]', '{"version":2,"items":[]}', '{"version":1,"items":[{}]}'])(
+  it.each(['{broken', 'null', '[]', '{"version":3,"items":[]}', '{"version":1,"items":[{}]}'])(
     '损坏或未知版本不自动覆盖：%s',
     (raw) => {
       const { repo, storage, values } = fixture();
@@ -165,7 +165,7 @@ describe('本地题目和题目类型', () => {
     storage.setItem.mockClear();
 
     expect(repo.read()).toEqual({
-      version: 1,
+      version: 2,
       items: [{ ...oldNotebook, problems: originalProblems }],
       problemTypes: [],
     });
@@ -268,7 +268,7 @@ describe('本地题目和题目类型', () => {
       items: before.items.map((item) => ({
         ...item,
         problems: item.problems.map((problem) =>
-          problem.typeId === type.id ? { ...problem, typeId: null } : problem,
+          problem.typeId === type.id ? { ...problem, typeId: null, typeIds: [] } : problem,
         ),
       })),
       problemTypes: [otherType],
@@ -314,13 +314,13 @@ describe('题本刷题进度', () => {
     storage.setItem.mockClear();
 
     expect(repo.read().items[0]?.problems).toEqual([
-      { ...legacyProblem, practiceCount: 0, mastery: null },
+      { ...legacyProblem, typeIds: [], leetcodeNumber: null, practiceCount: 0, mastery: null },
     ]);
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(values.get(NOTEBOOK_STORAGE_KEY)).toBe(raw);
     repo.updateProblemProgress(book.id, legacyProblem.id, { kind: 'increment' });
     expect(repo.read().items[0]?.problems).toEqual([
-      { ...legacyProblem, practiceCount: 1, mastery: null },
+      { ...legacyProblem, typeIds: [], leetcodeNumber: null, practiceCount: 1, mastery: null },
     ]);
   });
 
@@ -428,5 +428,66 @@ describe('做题本封面', () => {
     expect(() => repo.update(book.id, book.name, 'nebula')).toThrow('无法保存');
     expect(values.get(NOTEBOOK_STORAGE_KEY)).toBe(raw);
     expect(repo.read().items[0]?.cover).toBe(DEFAULT_NOTEBOOK_COVER);
+  });
+});
+
+describe('题目类型与力扣序号', () => {
+  const url = 'https://leetcode.cn/problems/two-sum/';
+  it('升级单类型和缺少类型的旧题，手动清空后不再推断，保留标题和进度', () => {
+    const { repo, storage, values } = fixture();
+    const book = repo.create('算法').notebook;
+    const problemTypes = repo.addProblemType('排序').problemTypes;
+    const typeId = problemTypes[0]!.id;
+    const first = {
+      id: crypto.randomUUID(),
+      title: '补充题4. 手撕快排（力扣 912）',
+      url,
+      typeId,
+      mastery: 'good',
+      practiceCount: 5,
+    };
+    const second = { id: crypto.randomUUID(), title: '215. 数组（力扣 141）', url };
+    const raw = JSON.stringify({
+      version: 1,
+      items: [{ ...book, problems: [first, second] }],
+      problemTypes,
+    });
+    values.set(NOTEBOOK_STORAGE_KEY, raw);
+    expect(repo.read().items[0]!.problems).toMatchObject([
+      { ...first, typeIds: [typeId], leetcodeNumber: 912 },
+      { ...second, typeIds: [], leetcodeNumber: null },
+    ]);
+    expect(values.get(NOTEBOOK_STORAGE_KEY)).toBe(raw);
+    repo.updateProblem(book.id, first.id, { leetcodeNumber: null });
+    repo.updateProblem(book.id, second.id, { typeIds: [typeId] });
+    expect(createNotebookRepository(() => storage).read().items[0]!.problems).toMatchObject([
+      { ...first, typeIds: [typeId], leetcodeNumber: null },
+      { ...second, typeIds: [typeId], leetcodeNumber: null },
+    ]);
+  });
+  it('拒绝重复、失效、过量类型和非法序号，删除首个类型保留其余顺序', () => {
+    const { repo, storage } = fixture();
+    const book = repo.create('算法').notebook;
+    const ids = ['数组', '链表', '排序', '哈希'].map(
+      (name) => repo.addProblemType(name).problemTypes.at(-1)!.id,
+    );
+    const problem = repo.addProblem(book.id, {
+      title: '两数之和',
+      url,
+      leetcodeNumber: 1,
+      typeIds: ids.slice(0, 3),
+    }).items[0]!.problems[0]!;
+    storage.setItem.mockClear();
+    for (const typeIds of [ids, [ids[0]!, ids[0]!], [crypto.randomUUID()]])
+      expect(() => repo.updateProblem(book.id, problem.id, { typeIds })).toThrow();
+    for (const leetcodeNumber of [0, 2.5, 2147483648])
+      expect(() => repo.updateProblem(book.id, problem.id, { leetcodeNumber })).toThrow();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    repo.removeProblemType(ids[0]!);
+    expect(repo.read().items[0]!.problems[0]).toMatchObject({
+      typeId: ids[1],
+      typeIds: ids.slice(1, 3),
+      leetcodeNumber: 1,
+    });
   });
 });

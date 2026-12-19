@@ -227,10 +227,16 @@ const reviewOpen = computed(
 const reviewLocked = computed(
   () => saving.value || controlsBlocked.value || !!session.value.submitted,
 );
+const reviewDuration = computed(() => {
+  const pending = session.value.pending;
+  if (pending && durationDraft.value && !session.value.submitted)
+    return resolveFocusDuration(durationDraft.value, pending.elapsedMs);
+  return undefined;
+});
 const reviewRecord = computed(() => {
   const pending = session.value.pending;
-  if (!pending || !durationDraft.value || session.value.submitted) return pending;
-  const elapsedMs = resolveFocusDuration(durationDraft.value, pending.elapsedMs);
+  if (!pending || !reviewDuration.value) return pending;
+  const { elapsedMs } = reviewDuration.value;
   if (elapsedMs === null) return null;
   return {
     ...pending,
@@ -832,6 +838,7 @@ export function useFocusTimer() {
     durationDraft,
     reviewOpen,
     reviewRecord,
+    reviewDuration,
     reviewLocked,
     fixedShares,
     remainingShare,

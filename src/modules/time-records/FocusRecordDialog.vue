@@ -21,6 +21,7 @@ const {
   durationDraft,
   reviewOpen,
   reviewRecord,
+  reviewDuration,
   reviewLocked,
   controlsBlocked,
   saving,
@@ -107,6 +108,21 @@ const active = computed(() => rows.value[activeIndex.value]);
 const adjustable = computed(
   () => canAdjustShares.value && !fixedShares.value.has(activeIndex.value),
 );
+// A sole locked task is the only unambiguous counterpart for the auto-balanced row.
+const unlockTarget = computed(() => {
+  if (reviewLocked.value || adjustable.value) return undefined;
+  if (fixedShares.value.has(activeIndex.value)) return active.value;
+  if (fixedShares.value.size === 1) return rows.value.find((_, i) => fixedShares.value.has(i));
+  return undefined;
+});
+function unlockForAdjustment() {
+  if (!unlockTarget.value) return;
+  resetSlider();
+  selectedId.value = active.value.task.id;
+  unfixShare(unlockTarget.value.task.id);
+  focusAllocationControl('share-slider');
+}
+
 const expanded = ref(false);
 const confirmingZero = ref(false);
 const added = computed(() => new Set(allocationDraft.value?.addedTaskIds));
@@ -351,7 +367,7 @@ async function saveRecord(allowZero = false) {
 
 function focusReview() {
   if (editingDuration.value) {
-    focusDurationInput();
+    focusDurationInput(reviewDuration.value?.field);
     return;
   }
   void nextTick(() => saveButton.value?.$el.focus({ preventScroll: true }));
@@ -363,6 +379,24 @@ function focusDurationInput(field = 'minutes') {
     input?.focus({ preventScroll: true });
     input?.select();
   });
+}
+
+function selectDurationField(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  input.focus({ preventScroll: true });
+  input.select();
+}
+
+function updateDurationField(field: 'hours' | 'minutes', event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  // Keep a restored invalid draft in edit mode while the user types the second digit.
+  if (!editStart.value && session.value.pending)
+    editStart.value = draftFocusDuration(session.value.pending.elapsedMs);
+  const value = input.value
+    .trim()
+    .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xff10));
+  if (value !== input.value) input.value = value;
+  setReviewDuration({ [field]: value });
 }
 
 function startDurationEdit() {
@@ -456,18 +490,23 @@ function handleDurationKey(event: KeyboardEvent) {
                         inputmode="numeric"
                         :value="durationDraft[field]"
                         :aria-label="label"
-                        :aria-invalid="!reviewRecord"
-                        :aria-describedby="reviewRecord ? undefined : 'focus-record-duration-error'"
+                        :aria-invalid="reviewDuration?.field === field"
+                        :aria-describedby="
+                          reviewDuration?.field === field
+                            ? 'focus-record-duration-error'
+                            : undefined
+                        "
                         :style="{
                           inlineSize:
                             Math.min(
-                              field === 'hours' ? 10 : 2,
+                              field === 'hours' ? 10 : 4,
                               Math.max(2, durationDraft[field].length),
                             ) + 'ch',
                         }"
-                        @input="
-                          setReviewDuration({ [field]: ($event.target as HTMLInputElement).value })
-                        "
+                        @mousedown.left.prevent
+                        @focus="selectDurationField"
+                        @click="selectDurationField"
+                        @input="updateDurationField(field, $event)"
                       />
                       <span class="duration-unit" aria-hidden="true">{{ label }}</span>
                     </template>
@@ -495,12 +534,12 @@ function handleDurationKey(event: KeyboardEvent) {
                 </div>
               </div>
               <p
-                v-if="!reviewRecord"
+                v-if="reviewDuration?.error"
                 id="focus-record-duration-error"
                 class="allocation-error"
                 role="alert"
               >
-                修改后的用时至少为 1 分钟，小时和分钟须为非负整数，分钟为 0–59。
+                {{ reviewDuration.error }}
               </p>
             </div>
             <div v-if="allocationDraft && active" class="allocation-pane">
@@ -614,12 +653,17 @@ function handleDurationKey(event: KeyboardEvent) {
                   >
                     {{ remainingShare === 100 ? '全部分给此项' : '剩余全给此项' }}
                   </button>
+                  <button
+                    v-else-if="unlockTarget"
+                    class="share-all"
+                    type="button"
+                    :title="'解锁「' + unlockTarget.task.title + '」的比例'"
+                    @click="unlockForAdjustment"
+                  >
+                    {{ fixedShares.has(activeIndex) ? '解锁此项' : '解锁另一项' }}
+                  </button>
                   <span v-else-if="!reviewLocked" class="muted">{{
-                    fixedShares.has(activeIndex)
-                      ? '已锁定'
-                      : adjustableShares === 1
-                        ? '自动补足'
-                        : '请先解锁'
+                    adjustableShares === 1 ? '自动补足，先解锁一项' : '请先解锁'
                   }}</span>
                 </div>
                 <input
@@ -824,6 +868,12 @@ function handleDurationKey(event: KeyboardEvent) {
   column-gap: 3px;
   border-color: var(--line-strong);
   background: var(--surface);
+}
+#focus-record-duration-error {
+  overflow-wrap: anywhere;
+}
+.duration-input[aria-invalid='true'] {
+  color: var(--danger);
 }
 .duration-editor:focus-within {
   border-color: var(--primary);

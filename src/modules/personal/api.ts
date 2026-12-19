@@ -3,6 +3,7 @@ import type { NotebookCover } from '@/modules/notebooks/notebookCovers';
 import type {
   NotebookProblem,
   NotebookProblemInput,
+  NotebookProblemPatch,
   NotebookProblemType,
   NotebookProgressChange,
 } from '@/modules/notebooks/repository';
@@ -58,6 +59,8 @@ export const personalApi = {
   deleteNotebook: (id: string) => send<null>('/notebooks/' + key(id), 'DELETE'),
   addProblem: (id: string, input: NotebookProblemInput) =>
     send<NotebookProblem>('/notebooks/' + key(id) + '/problems', 'POST', input),
+  updateProblem: (id: string, problemId: string, patch: NotebookProblemPatch) =>
+    send<NotebookProblem>('/notebooks/' + key(id) + '/problems/' + key(problemId), 'PATCH', patch),
   progress: (id: string, problemId: string, change: NotebookProgressChange) =>
     send<NotebookProblem>(
       '/notebooks/' + key(id) + '/problems/' + key(problemId) + '/progress',

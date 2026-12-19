@@ -55,7 +55,7 @@ function remove(type: NotebookProblemType, event: MouseEvent) {
     title: '删除题目类型？',
     content: () => {
       const count = problemTypes.value.find((item) => item.id === type.id)?.problemCount ?? 0;
-      return `删除“${type.name}”将清除 ${count} 道题目的类型，题目会保留。`;
+      return `删除“${type.name}”将从 ${count} 道题目中移除此标签，题目和其他标签会保留。`;
     },
     positiveText: '删除',
     negativeText: '取消',

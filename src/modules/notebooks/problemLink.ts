@@ -48,3 +48,29 @@ export function readPastedProblemLink(clipboard: DataTransfer) {
   const markdown = /^\[(.+)\]\((\S+)\)$/.exec(plain);
   return markdown ? problemLink(markdown[1]!, markdown[2]!) : problemLink('', plain);
 }
+
+// Keep detection in sync with the one-time notebook_problem_tags SQL backfill.
+export function inferLeetcodeNumber(...texts: string[]): number | null {
+  const numbers = new Set<number>();
+  for (const text of texts) {
+    const prefix = text.match(/^\s*(\d+)[.．、](?!\d)/);
+    if (prefix) numbers.add(Number(prefix[1]));
+    for (const match of text.matchAll(/(?:力扣|leetcode)\s*[#：:]?\s*(\d+)(?![\da-z]|[.．]\d)/gi)) {
+      numbers.add(Number(match[1]));
+    }
+  }
+  const [candidate] = numbers;
+  return numbers.size === 1 && candidate && isLeetcodeNumber(candidate) ? candidate : null;
+}
+
+export function isLeetcodeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 2147483647;
+}
+
+export function parseLeetcodeNumber(value: string) {
+  const text = value.trim();
+  if (!text) return null;
+  if (!/^\d+$/.test(text) || !isLeetcodeNumber(Number(text)))
+    throw new Error('力扣序号须为 1 至 2147483647 的整数');
+  return Number(text);
+}

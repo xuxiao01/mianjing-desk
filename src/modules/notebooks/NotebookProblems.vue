@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LeetcodeNumberCell from './LeetcodeNumberCell.vue';
+import ProblemTypePicker from './ProblemTypePicker.vue';
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { NotebookDetail } from '@/modules/personal/api';
 import {
@@ -28,6 +30,7 @@ import {
   type NotebookMastery,
   type NotebookProblem,
   type NotebookProblemType,
+  type NotebookProblemPatch,
   type NotebookProgressChange,
 } from './repository';
 
@@ -36,6 +39,12 @@ const props = defineProps<{
   types: NotebookProblemType[];
   countDialogWidth: number;
   searchBlocked: boolean;
+  createType: (name: string) => Promise<string>;
+  updateProblem: (
+    notebookId: string,
+    problemId: string,
+    patch: NotebookProblemPatch,
+  ) => Promise<void>;
   updateProgress: (
     notebookId: string,
     problemId: string,
@@ -56,8 +65,21 @@ const filterOpen = ref(false);
 const masteryOpen = ref<string>();
 const desktop = ref(false);
 let desktopQuery: MediaQueryList | undefined;
+const openPicker = ref<string>();
+const pendingTypes = reactive(new Map<string, string[]>());
+async function saveTypes(problem: NotebookProblem, ids: string[]) {
+  pendingTypes.set(problem.id, ids);
+  const current = pendingTypes.get(problem.id);
+  try {
+    await props.updateProblem(props.notebook.id, problem.id, { typeIds: ids });
+  } catch (error) {
+    message.error((error as Error).message);
+  } finally {
+    if (current === pendingTypes.get(problem.id)) pendingTypes.delete(problem.id);
+  }
+}
 const usedTypes = computed(() => {
-  const used = new Set(props.notebook.problems.map((problem) => problem.typeId));
+  const used = new Set(props.notebook.problems.flatMap((problem) => problem.typeIds));
   return props.types.filter((type) => used.has(type.id));
 });
 const typeOptions = computed(() => [
@@ -65,7 +87,6 @@ const typeOptions = computed(() => [
   ...usedTypes.value.map(({ id, name }) => ({ value: id, label: name })),
   { value: 'unclassified', label: '未分类' },
 ]);
-const typeNames = computed(() => new Map(usedTypes.value.map(({ id, name }) => [id, name])));
 const searchTerms = computed(() => highlightTerms(filters.search));
 const countOptions = [
   { value: '', label: '全部刷题次数' },
@@ -158,12 +179,16 @@ const rows = computed<NotebookRow[]>(() => {
     .map((problem, index) => ({ problem, number: index + 1 }))
     .filter(({ problem }) => {
       const countGroup = String(Math.min(problem.practiceCount, 2));
-      const title = problem.title.toLocaleLowerCase();
+      const searchable = problem.title.toLocaleLowerCase() + ' ' + (problem.leetcodeNumber ?? '');
+      const matchesType =
+        filters.type === 'unclassified'
+          ? !problem.typeIds.length
+          : problem.typeIds.includes(filters.type);
       return (
-        (!filters.type || filters.type === (problem.typeId ?? 'unclassified')) &&
+        (!filters.type || matchesType || openPicker.value === problem.id) &&
         (!filters.count || filters.count === countGroup) &&
         (!filters.mastery || filters.mastery === (problem.mastery ?? 'unmarked')) &&
-        terms.every((term) => title.includes(term))
+        terms.every((term) => searchable.includes(term))
       );
     });
   if (filters.sort === 'entry') return results;
@@ -265,7 +290,8 @@ function shortcut(event: KeyboardEvent) {
     props.searchBlocked ||
     countEditor.value ||
     filterOpen.value ||
-    masteryOpen.value
+    masteryOpen.value ||
+    openPicker.value
   )
     return;
   if (
@@ -324,19 +350,26 @@ const columns: DataTableColumns<NotebookRow> = [
   {
     title: '题目类型',
     key: 'type',
-    width: '18%',
-    minWidth: 118,
-    render: ({ problem }) => {
-      const name = problem.typeId ? typeNames.value.get(problem.typeId) : '';
-      return name
-        ? h('span', { class: 'notebook-problem-type', title: name }, name)
-        : h('span', { class: 'unclassified-type' }, '未分类');
-    },
+    width: '26%',
+    minWidth: 202,
+    render: ({ problem }) =>
+      h(ProblemTypePicker, {
+        key: problem.id,
+        label: '修改「' + problem.title + '」的题目类型',
+        value: pendingTypes.get(problem.id) ?? problem.typeIds,
+        types: props.types,
+        createType: props.createType,
+        onChange: (ids: string[]) => saveTypes(problem, ids),
+        onOverlay: (open: boolean) => {
+          if (open) openPicker.value = problem.id;
+          else if (openPicker.value === problem.id) openPicker.value = undefined;
+        },
+      }),
   },
   {
     title: '刷题次数',
     key: 'count',
-    width: 168,
+    width: 148,
     render: ({ problem }) =>
       h('div', { class: 'notebook-count-actions' }, [
         h(
@@ -372,7 +405,7 @@ const columns: DataTableColumns<NotebookRow> = [
   {
     title: '掌握程度',
     key: 'mastery',
-    width: 125,
+    width: 112,
     render: ({ problem }) =>
       h(MasterySelect, {
         title: problem.title,
@@ -385,6 +418,19 @@ const columns: DataTableColumns<NotebookRow> = [
             'mastery',
           ),
         onOverlay: (open: boolean) => setMasteryOpen(problem.id, open),
+      }),
+  },
+  {
+    title: '力扣序号',
+    key: 'leetcodeNumber',
+    width: 122,
+    render: ({ problem }) =>
+      h(LeetcodeNumberCell, {
+        key: problem.id,
+        title: problem.title,
+        value: problem.leetcodeNumber,
+        save: (leetcodeNumber: number | null) =>
+          props.updateProblem(props.notebook.id, problem.id, { leetcodeNumber }),
       }),
   },
 ];
@@ -459,7 +505,7 @@ async function saveCount() {
         :search="filters.search"
         :chips="chips"
         :tools="tools"
-        search-placeholder="搜索题目名称…"
+        search-placeholder="搜索题目名称或力扣序号…"
         @search="filters.search = $event"
         @select="selectFilter"
         @remove="removeFilter"
@@ -485,7 +531,7 @@ async function saveCount() {
         :data="rows"
         :row-key="(row: NotebookRow) => row.problem.id"
         :bordered="false"
-        :scroll-x="760"
+        :scroll-x="920"
       >
         <template #empty>
           <NEmpty :description="notebook.problems.length ? '没有符合条件的题目' : '暂无题目'">
@@ -588,23 +634,6 @@ async function saveCount() {
 }
 .notebook-problems :deep(.notebook-problem-link:focus-visible) {
   outline-offset: 1px;
-}
-.notebook-problems :deep(.notebook-problem-type) {
-  display: inline-block;
-  max-width: 100%;
-  padding: 3px 10px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 14px;
-  line-height: 22px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-.notebook-problems :deep(.unclassified-type) {
-  color: var(--muted);
 }
 .notebook-problems :deep(.notebook-count-actions) {
   display: flex;

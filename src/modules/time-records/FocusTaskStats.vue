@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Check } from 'lucide-vue-next';
-import FocusAllocationRing from './FocusAllocationRing.vue';
-import { focusTaskColors } from './focusTaskColors';
+import { statsColors, statsSector, ringWidth, ringRadius } from './focusStatsRing';
 import type { FocusTaskStat } from './focusTaskStats';
 import { formatFocusPercent, formatStudyTime, focusDurationParts } from './focusModel';
 
@@ -12,7 +11,7 @@ const props = defineProps<{
   parents?: readonly FocusTaskStat[];
   selectedKey?: string;
 }>();
-defineEmits<{ select: [key: string] }>();
+const emit = defineEmits<{ select: [key: string] }>();
 
 const total = computed(() => {
   // Sum the distributed minutes so the child ring agrees with its parent row.
@@ -22,48 +21,114 @@ const total = computed(() => {
 });
 const entries = computed(() => {
   const selectable = new Set(props.parents?.map((group) => group.key));
-  return props.rows.map((row, index) => ({
-    task: { id: row.key, title: row.title },
-    color: focusTaskColors[index % focusTaskColors.length]!,
-    percent: (row.elapsedMs * 100) / total.value.ms,
-    time: formatStudyTime(row.elapsedMs, row.displayMinutes),
-    selectable: selectable.has(row.key),
-  }));
+  let elapsed = 0;
+  const turn = (2 * Math.PI) / total.value.ms;
+  return props.rows.map((row, index) => {
+    const start = elapsed * turn;
+    elapsed += row.elapsedMs;
+    return {
+      ...row,
+      color: statsColors[index % statsColors.length]!,
+      path: props.rows.length === 1 ? null : statsSector(start, elapsed * turn),
+      percent: (row.elapsedMs * 100) / total.value.ms,
+      time: formatStudyTime(row.elapsedMs, row.displayMinutes),
+      selectable: !props.parents || selectable.has(row.key),
+    };
+  });
 });
+
+const hovered = ref<string>();
+const pinned = ref<string>();
+const checkedKey = computed(() => (props.parents ? props.selectedKey : pinned.value));
+watch(
+  () => props.rows,
+  () => {
+    hovered.value = undefined;
+    pinned.value = undefined;
+  },
+);
+const highlighted = computed(() => hovered.value ?? pinned.value);
+const center = computed(() => {
+  const row = entries.value.find((item) => item.key === highlighted.value);
+  return row
+    ? { title: row.title, parts: focusDurationParts(row.elapsedMs, row.displayMinutes) }
+    : { title: props.title, parts: total.value.parts };
+});
+function select(key: string) {
+  hovered.value = undefined;
+  if (props.parents) emit('select', key);
+  else pinned.value = pinned.value === key ? undefined : key;
+}
+function preview(event: PointerEvent, key: string) {
+  if (event.pointerType === 'mouse') hovered.value = key;
+}
 </script>
 
 <template>
   <div class="task-stats">
     <div class="task-stats-ring" role="group" :aria-label="title + ' · ' + total.label">
-      <FocusAllocationRing :rows="entries" />
-      <div class="task-stats-ring-center" aria-live="polite" aria-atomic="true">
-        <span class="task-stats-ring-title" :title="title">{{ title }}</span>
-        <strong class="task-stats-ring-total">
-          <span v-for="part in total.parts" :key="part.unit">{{ part.value }} {{ part.unit }}</span>
+      <svg viewBox="-127 -127 254 254" aria-hidden="true">
+        <g
+          v-for="row in entries"
+          :key="row.key"
+          :class="{ selectable: row.selectable, dimmed: highlighted && highlighted !== row.key }"
+          @pointerenter="preview($event, row.key)"
+          @pointerleave="hovered = undefined"
+          @click="row.selectable && select(row.key)"
+        >
+          <title>{{ row.title }} · {{ formatFocusPercent(row.percent) }}</title>
+          <path v-if="row.path" :d="row.path" :fill="row.color" />
+          <circle
+            v-else
+            :r="ringRadius"
+            :stroke="row.color"
+            :stroke-width="ringWidth"
+            fill="none"
+          />
+        </g>
+      </svg>
+      <div class="task-stats-ring-center">
+        <span class="task-stats-ring-title" :title="center.title">{{ center.title }}</span>
+        <strong
+          class="task-stats-ring-total"
+          :class="{ long: String(center.parts[0]?.value).length >= 3 }"
+        >
+          <span v-for="part in center.parts" :key="part.unit"
+            ><b>{{ part.value }}</b
+            >{{ part.unit === '小时' ? '时' : '分' }}</span
+          >
         </strong>
       </div>
     </div>
     <ul class="task-stats-list" :aria-label="title + '的计时明细'">
-      <li v-for="row in entries" :key="row.task.id">
+      <li v-for="row in entries" :key="row.key">
         <component
           :is="row.selectable ? 'button' : 'div'"
           class="task-stats-row"
           :type="row.selectable ? 'button' : undefined"
-          :data-task-key="row.task.id"
-          :aria-pressed="row.selectable ? selectedKey === row.task.id : undefined"
+          :data-task-key="row.key"
+          :aria-pressed="row.selectable ? checkedKey === row.key : undefined"
           :style="{ '--task-color': row.color }"
-          @click="row.selectable && $emit('select', row.task.id)"
+          @click="row.selectable && select(row.key)"
+          @pointerenter="preview($event, row.key)"
+          @pointerleave="hovered = undefined"
+          @focus="
+            ($event.currentTarget as HTMLElement).matches(':focus-visible') && (hovered = row.key)
+          "
+          @blur="hovered = undefined"
         >
           <span class="task-stats-swatch" aria-hidden="true"></span>
-          <span class="task-stats-name" :title="row.task.title">{{ row.task.title }}</span>
+          <span class="task-stats-name" :title="row.title"
+            ><span>{{ row.title }}</span>
+            <Check
+              v-if="checkedKey === row.key"
+              class="task-stats-check"
+              :size="14"
+              aria-hidden="true"
+            />
+          </span>
           <span class="task-stats-share">{{ formatFocusPercent(row.percent) }}</span>
           <span class="task-stats-time">{{ row.time }}</span>
-          <Check
-            v-if="selectedKey === row.task.id"
-            class="task-stats-check"
-            :size="16"
-            aria-hidden="true"
-          />
         </component>
       </li>
     </ul>
@@ -73,23 +138,38 @@ const entries = computed(() => {
 <style scoped>
 .task-stats {
   container-type: inline-size;
-  padding-top: 14px;
+  padding-top: 12px;
 }
 .task-stats-ring {
   display: grid;
   place-items: center;
-  width: min(100%, 222px);
-  margin: 0 auto 14px;
+  width: min(100%, 254px);
+  container-type: inline-size;
+  margin: 0 auto 12px;
 }
 .task-stats-ring > * {
   grid-area: 1 / 1;
 }
-.task-stats-ring .allocation-ring {
+.task-stats-ring svg {
+  display: block;
   width: 100%;
+}
+.selectable {
+  cursor: pointer;
+}
+.dimmed {
+  opacity: 0.34;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .task-stats-ring g {
+    transition: opacity 0.16s;
+  }
 }
 .task-stats-ring-center {
   display: grid;
-  width: 57%;
+  width: 48%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   text-align: center;
   pointer-events: none;
@@ -108,13 +188,25 @@ const entries = computed(() => {
   gap: 0 5px;
   min-width: 0;
   color: var(--heading);
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 .task-stats-ring-total span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
   white-space: nowrap;
+}
+.task-stats-ring-total b {
+  font-size: clamp(18px, 10.2cqi, 26px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+}
+.task-stats-ring-total.long b {
+  font-size: clamp(14px, 7.7cqi, 20px);
 }
 .task-stats-list {
   margin: 0;
@@ -126,7 +218,7 @@ const entries = computed(() => {
 }
 .task-stats-row {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto 9em 16px;
+  grid-template-columns: 11px minmax(0, 1fr) auto 8em;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -148,18 +240,22 @@ button.task-stats-row:hover {
   background: var(--surface-2);
 }
 .task-stats-row[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--task-color) 10%, var(--surface));
+  background: color-mix(in srgb, var(--task-color) 15%, var(--surface));
 }
 .task-stats-check {
-  color: var(--task-color);
+  flex: none;
+  color: color-mix(in srgb, var(--task-color) 70%, var(--heading));
 }
 .task-stats-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 4px;
   background: var(--task-color);
 }
 .task-stats-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   overflow-wrap: anywhere;
 }
 .task-stats-share {
@@ -174,13 +270,10 @@ button.task-stats-row:hover {
 }
 @container (max-width: 385px) {
   .task-stats-ring {
-    width: min(100%, 196px);
-  }
-  .task-stats-ring-total {
-    font-size: 14px;
+    width: min(100%, 225px);
   }
   .task-stats-row {
-    grid-template-columns: 10px minmax(0, 1fr) auto 16px;
+    grid-template-columns: 11px minmax(0, 1fr) auto;
     gap: 2px 8px;
     padding-inline: 8px;
   }
@@ -195,8 +288,7 @@ button.task-stats-row:hover {
     font-size: 13px;
   }
   .task-stats-swatch,
-  .task-stats-name,
-  .task-stats-check {
+  .task-stats-name {
     grid-row: 1 / 3;
   }
 }
