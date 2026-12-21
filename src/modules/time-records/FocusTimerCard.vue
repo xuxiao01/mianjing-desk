@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Pause, Play } from 'lucide-vue-next';
 import { NButton, useDialog } from 'naive-ui';
 import FocusStartDock from './FocusStartDock.vue';
-import FocusPenguinRun from './FocusPenguinRun.vue';
+import FocusPenguinFishing from './FocusPenguinFishing.vue';
 import FocusRecordDialog from './FocusRecordDialog.vue';
 import FocusRoundTasks from './FocusRoundTasks.vue';
 import { focusModeLabels, isFocusMinutes } from './focusModel';
@@ -28,7 +28,6 @@ const {
   roundParent,
   running,
   time,
-  currentElapsed,
   saving,
   saveError,
   setMinutes,
@@ -106,7 +105,7 @@ function restoreActionFocus() {
           >{{ char }}</span
         >
       </span>
-      <FocusPenguinRun :state="penguinState" :elapsed-ms="currentElapsed" />
+      <FocusPenguinFishing :state="penguinState" />
     </div>
     <p v-if="cloud && accountStatus === 'loading'" class="focus-status" role="status">
       正在同步本轮专注…
@@ -297,15 +296,29 @@ function restoreActionFocus() {
   background: var(--surface-2);
 }
 .focus-stage {
-  width: 100%;
+  --clock-size: min(13cqi, 210px);
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: min(100%, 1620px);
+  min-height: clamp(180px, 24cqi, 410px);
   text-align: center;
+}
+@container focus-timer (width < 620px) {
+  .focus-stage {
+    --clock-size: 18cqi;
+    min-height: 0;
+    row-gap: 8px;
+  }
 }
 .focus-clock {
   display: flex;
   justify-content: center;
+  align-items: center;
+  height: calc(1.08 * var(--clock-size));
   color: var(--heading);
   font:
-    700 min(19cqi, 108px)/1.08 -apple-system,
+    700 var(--clock-size)/1.08 -apple-system,
     BlinkMacSystemFont,
     Arial,
     sans-serif;
@@ -319,7 +332,7 @@ function restoreActionFocus() {
   width: 0.24em;
 }
 .focus-clock-long {
-  font-size: min(10cqi, 84px);
+  font-size: min(10cqi, var(--clock-size) * 84 / 108);
 }
 .focus-actions {
   display: flex;

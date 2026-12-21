@@ -132,6 +132,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('钓鱼期间正计时照常进位，暂停时立即收竿且不生成记录', async () => {
+  await openPage();
+  await click('开始专注');
+  const scene = page.get('.penguins');
+  await scene.get('button').trigger('click');
+  vi.setSystemTime(Date.now() + 1000);
+  window.dispatchEvent(new Event('pageshow'));
+  await nextTick();
+  expect(page.get('[role="timer"]').text()).toBe('00:00:01');
+  expect(scene.classes()).toContain('catching');
+  await click('暂停');
+  expect(scene.attributes('data-state')).toBe('paused');
+  expect(scene.classes()).not.toContain('catching');
+  expect(readFocusRecords()).toHaveLength(0);
+});
+
 it('计时进位只更新各位置的字符，保持数字和冒号节点稳定', async () => {
   await openPage();
   await click('开始专注');
