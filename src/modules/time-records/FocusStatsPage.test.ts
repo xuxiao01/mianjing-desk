@@ -1,7 +1,7 @@
 import { identity } from '@/modules/auth/session';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NSelect } from 'naive-ui';
+import { NDropdown } from 'naive-ui';
 import { h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import FocusStatsPage from './FocusStatsPage.vue';
@@ -108,7 +108,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('快捷周期同步更新双环，顶部本周概览独立', async () => {
+it('快捷周期更新专注分布，顶部本周概览独立', async () => {
   seed('one', now.getTime(), 25 * minuteMs, {
     task: { id: 'notes', title: '整理笔记' },
     parentTask: { id: 'project', title: '项目' },
@@ -126,42 +126,37 @@ it('快捷周期同步更新双环，顶部本周概览独立', async () => {
   const toolbar = page.get('[aria-label="统计时段"]');
   const activeShortcut = () => toolbar.get('[aria-label="快捷周期"] [aria-pressed="true"]').text();
   const periodDate = () => toolbar.get('.period-date-range').text();
-  expect(toolbar.element.nextElementSibling).toBe(page.get('.stats-panels').element);
+  expect(toolbar.element.nextElementSibling).toBe(page.get('.distribution-card').element);
   expect(activeShortcut()).toBe('本周');
   expect(weeklyText).toContain('1 小时');
   expect(weeklyText).toContain('2 枚');
   expect(page.text()).not.toContain('专注趋势');
   expect(periodDate()).toBe('2026/11/30 – 2026/12/06');
-  expect(taskStats.find('.stats-header span').exists()).toBe(false);
-
-  const ring = taskStats.get('.task-stats-ring');
+  const chart = taskStats.get('.task-distribution');
   const group = taskStats.get<HTMLButtonElement>('button[data-task-key="task:project"]');
-  expect(ring.attributes('aria-label')).toBe('全部任务 · 1 小时');
-  expect(group.get('.task-stats-time').text()).toBe('25 分钟');
-  expect(group.attributes('aria-pressed')).toBe('true');
-  expect(group.get('.task-stats-share').text()).toBe('41.7%');
-  expect(page.get('[aria-labelledby="child-stats-heading"] .task-stats-list').text()).toContain(
-    '整理笔记',
-  );
-  expect(page.findAll('.task-stats-ring')).toHaveLength(2);
+  expect(chart.attributes('aria-label')).toBe('全部任务 · 1 小时');
+  expect(group.get('.task-stats-time').text()).toBe('25分');
+  expect(group.get('.task-stats-share').text()).toBe('42%');
+  expect(chart.text()).not.toContain('整理笔记');
+  expect(chart.findAll('.time-tile')).toHaveLength(2);
 
   await click('今日');
   expect(activeShortcut()).toBe('今日');
   expect(periodDate()).toBe('2026/12/05');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('25 分钟');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('25 分钟');
   expect(taskStats.text()).not.toContain('复习算法');
   await click('本月');
   expect(activeShortcut()).toBe('本月');
   expect(periodDate()).toBe('2026/12/01 – 2026/12/31');
-  expect(ring.attributes('aria-label')).toBe('全部任务 · 25 分钟');
+  expect(chart.attributes('aria-label')).toBe('全部任务 · 25 分钟');
   await click('本年');
   expect(activeShortcut()).toBe('本年');
-  expect(ring.attributes('aria-label')).toBe('全部任务 · 1 小时 50 分钟');
+  expect(chart.attributes('aria-label')).toBe('全部任务 · 1 小时 50 分钟');
   expect(taskStats.text()).toContain('读书');
   expect(weekly.text()).toBe(weeklyText);
 });
 
-it('上周按周一至周日统计，两图同步且重新进入时按当前日期推算', async () => {
+it('上周按周一至周日统计，明细同步且重新进入时按当前日期推算', async () => {
   seed('sunday', new Date(2026, 10, 30, 0, 10).getTime(), 35 * minuteMs, {
     parentTask: { id: 'study', title: '学习' },
     task: { id: 'review', title: '上周复盘' },
@@ -173,15 +168,12 @@ it('上周按周一至周日统计，两图同步且重新进入时按当前日�
   await openStats();
   const weekly = page.get('[aria-labelledby="weekly-heading"]');
   const weeklyText = weekly.text();
+  await click('学习');
   await click('上周');
   expect(page.get('.period-date-range').text()).toBe('2026/11/23 – 2026/11/29');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('35 分钟');
-  expect(page.get('[aria-labelledby="child-stats-heading"] .task-stats-list').text()).toContain(
-    '上周复盘',
-  );
-  expect(page.get('[aria-labelledby="child-stats-heading"] .task-stats-list').text()).not.toContain(
-    '本周计划',
-  );
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('35 分钟');
+  expect(page.get('.task-distribution').text()).toContain('上周复盘');
+  expect(page.get('.task-distribution').text()).not.toContain('本周计划');
   expect(weekly.text()).toBe(weeklyText);
 
   page.unmount();
@@ -189,9 +181,7 @@ it('上周按周一至周日统计，两图同步且重新进入时按当前日�
   await openStats();
   expect(page.get('[aria-label="快捷周期"] [aria-pressed="true"]').text()).toBe('上周');
   expect(page.get('.period-date-range').text()).toBe('2026/11/30 – 2026/12/06');
-  expect(page.get('[aria-labelledby="child-stats-heading"] .task-stats-list').text()).toContain(
-    '本周计划',
-  );
+  expect(page.get('.task-distribution').text()).toContain('本周计划');
 });
 
 it('跨午夜的记录在任务统计中只计入开始日', async () => {
@@ -200,8 +190,7 @@ it('跨午夜的记录在任务统计中只计入开始日', async () => {
   });
   await openStats();
   await click('今日');
-  expect(page.find('.task-stats-ring').exists()).toBe(false);
-  expect(page.text()).toContain('该时段暂无子任务记录');
+  expect(page.find('.task-distribution').exists()).toBe(false);
   expect(page.text()).toContain('这段时间暂无任务专注记录');
 
   const calendar = await openCalendar();
@@ -209,10 +198,10 @@ it('跨午夜的记录在任务统计中只计入开始日', async () => {
   await nextTick();
   await calendarAction(calendar, '应用');
   expect(page.get('.period-date-trigger').text()).toBe('12月4日');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('35 分钟');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('35 分钟');
   expect(page.get('.weekly-metrics').text()).toContain('1 枚');
-  expect(page.get('.task-stats-list').text()).toContain('复习算法');
-  expect(page.get('.task-stats-time').text()).toBe('35 分钟');
+  expect(page.get('.task-distribution').text()).toContain('复习算法');
+  expect(page.get('.task-stats-time').text()).toBe('35分');
 });
 
 it('重新进入会恢复快捷周期并按当天重新计算日期', async () => {
@@ -244,11 +233,11 @@ it('同一个日历可应用单日或倒序跨月范围，重新进入后保留�
   calendarDay(calendar, december).click();
   await nextTick();
   expect(trigger.text()).toBe('选日期');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('1 小时 50 分钟');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('1 小时 50 分钟');
   await calendarAction(calendar, '应用');
   expect(trigger.text()).toBe('12月2日');
   expect(page.find('[aria-label="快捷周期"] [aria-pressed="true"]').exists()).toBe(false);
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('25 分钟');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('25 分钟');
   expect(taskStats.text()).toContain('整理笔记');
   expect(taskStats.text()).not.toContain('复习算法');
 
@@ -261,7 +250,7 @@ it('同一个日历可应用单日或倒序跨月范围，重新进入后保留�
   expect(trigger.text()).toBe('12月2日');
   await calendarAction(calendar, '应用');
   expect(trigger.text()).toBe('11月30日 – 12月2日');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('1 小时');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('1 小时');
   expect(page.find('.period-date-range').exists()).toBe(false);
   expect(taskStats.text()).toContain('复习算法');
   expect(taskStats.text()).not.toContain('读书');
@@ -275,7 +264,7 @@ it('同一个日历可应用单日或倒序跨月范围，重新进入后保留�
   await openStats();
   const restoredTrigger = page.get('.period-date-trigger');
   expect(restoredTrigger.text()).toBe('11月30日 – 12月2日');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('1 小时');
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('1 小时');
   await click('本周');
   expect(restoredTrigger.text()).toBe('选日期');
 
@@ -351,57 +340,39 @@ it('仅有一个父任务时直接展示各段的分钟时长，保留极短任�
     seed(id, now.getTime(), seconds * 1000, { parentTask, task: { id, title } });
   }
   await openStats();
-  const taskStats = page.get('[aria-labelledby="child-stats-heading"]');
-  const ring = taskStats.get<HTMLElement>('.task-stats-ring');
-  expect(ring.attributes('aria-label')).toBe('项目 · 2 小时 50 分钟');
-  const slices = ring.findAll('svg path');
-  expect(slices.map((slice) => slice.attributes('fill'))).toEqual([
-    '#516bcd',
-    '#249f92',
-    '#e79052',
-    '#996dc4',
-  ]);
-  for (const slice of slices) expect(slice.attributes('d')).not.toMatch(/NaN|Infinity/);
-  expect(taskStats.findAll('.task-stats-share').at(-1)?.text()).toBe('<0.1%');
-  const circle = page.get('[aria-labelledby="task-stats-heading"] .task-stats-ring circle');
-  expect(circle.attributes('stroke')).toBe('#516bcd');
-  expect(circle.attributes('stroke-width')).toBe('49');
-  expect(taskStats.findAll('.task-stats-time').map((row) => row.text())).toEqual([
+  expect(page.get('.task-distribution').attributes('aria-label')).toBe('全部任务 · 2 小时 50 分钟');
+  await page.get('button.time-tile').trigger('click');
+  const chart = page.get('.task-distribution');
+  expect(chart.attributes('aria-label')).toBe('项目 · 2 小时 50 分钟');
+  expect(chart.findAll('.time-tile')).toHaveLength(3);
+  expect(chart.get('.compact-row .task-stats-share').text()).toBe('<0.1%');
+  expect(chart.findAll('.task-stats-time').map((row) => row.attributes('aria-label'))).toEqual([
     '1 小时 8 分钟',
     '1 小时 4 分钟',
     '38 分钟',
     '不足 1 分钟',
   ]);
-  expect(taskStats.find('.task-stats-back').exists()).toBe(false);
 });
 
-it('点击子任务扇区与图例可切换高亮，点击父任务扇区会切换明细并记住选择', async () => {
-  const project = { id: 'project', title: '项目' };
-  seed('a', now.getTime(), 30 * minuteMs, {
-    parentTask: project,
-    task: { id: 'a', title: '设计' },
-  });
-  seed('b', now.getTime(), 10 * minuteMs, {
-    parentTask: project,
-    task: { id: 'b', title: '开发' },
-  });
-  seed('c', now.getTime(), 20 * minuteMs, {
-    parentTask: { id: 'resume', title: '简历' },
-    task: { id: 'c', title: '校对' },
-  });
+it('从更多菜单选中父任务后将当前标签放到可见位置，紧凑行也能进入明细', async () => {
+  for (let i = 0; i < 6; i++) {
+    seed('r' + i, now.getTime(), (i === 5 ? 0.01 : 60 - i) * minuteMs, {
+      parentTask: { id: 'p' + i, title: '分组' + i },
+      task: { id: 'c' + i, title: '子项' + i },
+    });
+  }
   await openStats();
-  const child = page.get('[aria-labelledby="child-stats-heading"]');
-  const title = () => child.get('.task-stats-ring-title').text();
-  await child.get('.task-stats-ring path').trigger('click');
-  expect(title()).toBe('设计');
-  expect(child.get('.task-stats-ring-total').text()).toBe('30分');
-  await child.get('.task-stats-row[aria-pressed="true"]').trigger('click');
-  expect(title()).toBe('项目');
-  const parent = page.get('[aria-labelledby="task-stats-heading"]');
-  await parent.findAll('.task-stats-ring path')[1]!.trigger('click');
-  expect(title()).toBe('简历');
-  expect(child.text()).toContain('校对');
-  expect(readFocusStatsParent('local')).toBe('task:resume');
+  const dropdown = () => page.getComponent(NDropdown);
+  expect(dropdown().props('options')).toContainEqual({ key: 'task:p4', label: '分组4' });
+  dropdown().vm.$emit('select', 'task:p4');
+  await nextTick();
+  expect(page.get('.task-tabs [aria-pressed=true]').text()).toBe('分组4');
+  expect(page.get('.task-distribution').text()).toContain('子项4');
+  expect(dropdown().props('options')).not.toContainEqual({ key: 'task:p4', label: '分组4' });
+  await click('全部任务');
+  await page.get('button.compact-row[data-task-key="task:p5"]').trigger('click');
+  expect(page.get('.task-tabs [aria-pressed=true]').text()).toBe('分组5');
+  expect(page.get('.task-distribution').text()).toContain('子项5');
 });
 
 it('详情保留直接计时和未分项的历史用时', async () => {
@@ -409,12 +380,14 @@ it('详情保留直接计时和未分项的历史用时', async () => {
   seed('direct', now.getTime(), 1000, { task: parentTask });
   seed('historical', now.getTime(), 2000, { parentTask });
   await openStats();
-  const taskStats = page.get('[aria-labelledby="child-stats-heading"]');
-  expect(taskStats.get('.task-stats-ring').attributes('aria-label')).toBe('项目 · 不足 1 分钟');
-  expect(taskStats.findAll('.task-stats-list li').map((row) => row.text())).toEqual([
-    '历史未分项66.7%不足 1 分钟',
-    '直接计时33.3%不足 1 分钟',
+  await click('项目');
+  const chart = page.get('.task-distribution');
+  expect(chart.attributes('aria-label')).toBe('项目 · 不足 1 分钟');
+  expect(chart.findAll('.time-tile').map((tile) => tile.attributes('aria-label'))).toEqual([
+    '历史未分项 · 67% · 不足 1 分钟',
+    '直接计时 · 33% · 不足 1 分钟',
   ]);
+  expect(chart.find('button').exists()).toBe(false);
 });
 
 it('其他标签页删除末条记录后，统计区同步变为零值与空状态', async () => {
@@ -424,8 +397,7 @@ it('其他标签页删除末条记录后，统计区同步变为零值与空状�
   window.dispatchEvent(new StorageEvent('storage', { key: focusRecordPrefix + 'one' }));
   await nextTick();
   expect(page.get('.weekly-metrics').text()).toContain('0 枚');
-  expect(page.find('.task-stats-ring').exists()).toBe(false);
-  expect(page.text()).toContain('该时段暂无子任务记录');
+  expect(page.find('.task-distribution').exists()).toBe(false);
   expect(page.text()).toContain('这段时间暂无任务专注记录');
 });
 
@@ -444,12 +416,12 @@ it('多条短时记录先累加后取整，图表提示和明细不再显示秒�
   seed('second', now.getTime(), 45000, { task: { id: 'b', title: '乙' } });
   await openStats();
   expect(page.get('.weekly-metrics').text()).toContain('2 分钟');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toContain('2 分钟');
-  expect(page.get('.task-stats-list').text()).not.toContain('秒');
-  expect(page.findAll('.task-stats-time').map((node) => node.text())).toEqual(['1 分钟', '1 分钟']);
+  expect(page.get('.task-distribution').attributes('aria-label')).toContain('2 分钟');
+  expect(page.get('.task-distribution').text()).not.toContain('秒');
+  expect(page.findAll('.task-stats-time').map((node) => node.text())).toEqual(['1分', '1分']);
 });
 
-it('列表与下拉双向联动，刷新恢复选择，临时回退不覆盖偏好', async () => {
+it('色块与标签双向联动，无明细临时回到总览，刷新不覆盖偏好', async () => {
   const project = { id: 'project', title: '项目' };
   const resume = { id: 'resume', title: '简历' };
   seed('a', now.getTime(), 30 * minuteMs, {
@@ -466,42 +438,46 @@ it('列表与下拉双向联动，刷新恢复选择，临时回退不覆盖偏�
   });
   seed('free', now.getTime(), 60 * minuteMs);
   await openStats();
-  const child = () => page.get('[aria-labelledby="child-stats-heading"]');
-  const picker = () => page.getComponent(NSelect);
-  const projectRow = () => page.get('button[data-task-key="task:project"]');
+  const selected = () => page.get('.task-tabs [aria-pressed=true]');
+  const chart = () => page.get('.task-distribution');
   expect(page.find('button[data-task-key="free"]').exists()).toBe(false);
-  expect(picker().props('options')).toEqual([
-    { label: '项目', value: 'task:project' },
-    { label: '简历', value: 'task:resume' },
-  ]);
-  expect(picker().props('value')).toBe('task:project');
+  expect(selected().text()).toBe('全部任务');
+  expect(chart().attributes('aria-label')).toBe('全部任务 · 2 小时');
+  expect(readFocusStatsParent('local')).toBeUndefined();
+  await page.get('button[data-task-key="task:resume"]').trigger('click');
+  await nextTick();
+  expect(document.activeElement).toBe(selected().element);
+  expect(selected().text()).toBe('简历');
+  expect(chart().attributes('aria-label')).toBe('简历 · 20 分钟');
+  expect(chart().text()).toContain('校对');
+  await click('今日');
+  expect(selected().text()).toBe('全部任务');
+  expect(chart().attributes('aria-label')).toBe('全部任务 · 1 小时 40 分钟');
+  expect(readFocusStatsParent('local')).toBe('task:resume');
+  page.unmount();
+  await openStats();
+  expect(selected().text()).toBe('全部任务');
+  await click('本周');
+  expect(selected().text()).toBe('简历');
+  await click('项目');
   expect(
-    child()
+    chart()
       .findAll('.task-stats-share')
       .map((node) => node.text()),
   ).toEqual(['75%', '25%']);
-  expect(readFocusStatsParent('local')).toBeUndefined();
-  const resumeRow = page.get<HTMLButtonElement>('button[data-task-key="task:resume"]');
-  resumeRow.element.focus();
-  await resumeRow.trigger('click');
-  expect(document.activeElement).toBe(resumeRow.element);
-  expect(picker().props('value')).toBe('task:resume');
-  expect(child().get('.task-stats-ring').attributes('aria-label')).toBe('简历 · 20 分钟');
-  expect(page.get('.task-stats-ring').attributes('aria-label')).toBe('全部任务 · 2 小时');
-  expect(child().text()).toContain('校对');
-  await click('今日');
-  expect(projectRow().attributes('aria-pressed')).toBe('true');
-  expect(readFocusStatsParent('local')).toBe('task:resume');
-  await click('本周');
-  expect(picker().props('value')).toBe('task:resume');
+  expect(readFocusStatsParent('local')).toBe('task:project');
   page.unmount();
   await openStats();
-  expect(picker().props('value')).toBe('task:resume');
-  picker().vm.$emit('update:value', 'task:project');
-  await nextTick();
-  expect(projectRow().attributes('aria-pressed')).toBe('true');
-  expect(child().text()).toContain('设计');
-  expect(readFocusStatsParent('local')).toBe('task:project');
+  expect(selected().text()).toBe('项目');
+  await click('简历');
+  await click('今日');
+  await click('全部任务');
+  expect(readFocusStatsParent('local')).toBeUndefined();
+  await click('本周');
+  expect(selected().text()).toBe('全部任务');
+  page.unmount();
+  await openStats();
+  expect(selected().text()).toBe('全部任务');
 });
 
 it('按账号和游客隔离父任务偏好，存储被禁用时仍能手动切换', async () => {
@@ -520,12 +496,12 @@ it('按账号和游客隔离父任务偏好，存储被禁用时仍能手动切�
     task: { id: 'bb', title: '乙' },
   });
   await openStats();
-  expect(page.getComponent(NSelect).props('value')).toBe('task:a');
+  expect(page.get('.task-tabs [aria-pressed=true]').text()).toBe('全部任务');
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new Error('denied');
   });
   await page.get('button[data-task-key="task:b"]').trigger('click');
-  expect(page.getComponent(NSelect).props('value')).toBe('task:b');
+  expect(page.get('.task-distribution .tile-name').text()).toBe('乙');
   expect(readFocusStatsParent('local')).toBe('task:deleted');
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new Error('denied');

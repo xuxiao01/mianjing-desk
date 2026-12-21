@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue';
-import BrandLogo from '@/shared/components/BrandLogo.vue';
 const lines = [
   '小 X 申请了一条小鱼！',
   '今天的灵感，先贴在这里。',
@@ -49,7 +48,14 @@ defineExpose({ jump, cheer: () => say('全打勾啦，今天也很厉害！') })
         />
         <path d="M164 63C139 45 157 38 163 51C170 35 183 44 164 63Z" stroke="#ffbdc2" />
       </svg>
-      <BrandLogo :key="jumps" :size="100" :class="{ jump: jumps > 0 }" />
+      <img
+        :key="jumps"
+        src="./board-mascot.png"
+        width="100"
+        height="100"
+        alt=""
+        :class="{ jump: jumps > 0 }"
+      />
     </button>
   </div>
 </template>

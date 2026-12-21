@@ -72,10 +72,11 @@ export function readFocusStatsParent(scope: ParentScope) {
   }
 }
 
-export function saveFocusStatsParent(scope: ParentScope, key: string) {
+export function saveFocusStatsParent(scope: ParentScope, key?: string) {
   if (scope === null) return;
   try {
-    localStorage.setItem(parentKeyPrefix + scope, key);
+    if (key === undefined) localStorage.removeItem(parentKeyPrefix + scope);
+    else localStorage.setItem(parentKeyPrefix + scope, key);
   } catch {
     // The selected parent is still usable in memory.
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { NButton, NSelect } from 'naive-ui';
+import { NButton } from 'naive-ui';
 import { ArrowLeft } from 'lucide-vue-next';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusPeriodPicker from './FocusPeriodPicker.vue';
@@ -76,25 +76,7 @@ watch(
   { immediate: true },
 );
 
-const parents = computed(() =>
-  taskGroups.value.filter((group) => group.children.some((child) => child.key !== 'direct')),
-);
-const parentOptions = computed(() =>
-  parents.value.map(({ key, title }) => ({
-    label: title,
-    value: key,
-  })),
-);
-// A temporary fallback for this period must not replace the user's choice.
-const activeParent = computed(
-  () => parents.value.find((group) => group.key === preferredKey.value) ?? parents.value[0],
-);
-const childRows = computed(() =>
-  [...(activeParent.value?.children ?? [])].sort((a, b) => b.elapsedMs - a.elapsedMs),
-);
-
-function selectParent(key: string) {
-  if (!parents.value.some((group) => group.key === key)) return;
+function selectParent(key?: string) {
   preferredKey.value = key;
   saveFocusStatsParent(personalScope.value, key);
 }
@@ -195,40 +177,12 @@ function selectPeriod(next: FocusStatsSelection) {
         </span>
       </div>
 
-      <div class="stats-panels">
-        <section class="stats-card" aria-labelledby="task-stats-heading">
-          <header class="stats-header">
-            <h2 id="task-stats-heading">父任务统计</h2>
-          </header>
-          <FocusTaskStats
-            v-if="taskGroups.length"
-            title="全部任务"
-            :rows="taskGroups"
-            :parents="parents"
-            :selected-key="activeParent?.key"
-            @select="selectParent"
-          />
-          <p v-else class="stats-state" role="status">这段时间暂无任务专注记录</p>
-        </section>
-
-        <section class="stats-card" aria-labelledby="child-stats-heading">
-          <header class="stats-header">
-            <h2 id="child-stats-heading">子任务统计</h2>
-            <NSelect
-              v-if="activeParent"
-              class="parent-picker"
-              aria-label="选择父任务"
-              size="small"
-              filterable
-              :value="activeParent.key"
-              :options="parentOptions"
-              @update:value="selectParent"
-            />
-          </header>
-          <FocusTaskStats v-if="activeParent" :title="activeParent.title" :rows="childRows" />
-          <p v-else class="stats-state" role="status">该时段暂无子任务记录</p>
-        </section>
-      </div>
+      <FocusTaskStats
+        class="stats-card distribution-card"
+        :groups="taskGroups"
+        :preferred-key="preferredKey"
+        @select="selectParent"
+      />
     </div>
   </template>
 </template>
@@ -331,28 +285,11 @@ function selectPeriod(next: FocusStatsSelection) {
   text-align: end;
 }
 .stats-results {
-  container: focus-stats / inline-size;
   margin-top: 16px;
 }
-.stats-panels {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+.distribution-card {
   margin-top: 16px;
-}
-.stats-panels .stats-header {
-  min-height: 32px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-  box-sizing: content-box;
-}
-.stats-header .parent-picker {
-  width: min(52%, 210px);
-}
-@container focus-stats (min-width: 760px) {
-  .stats-panels {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  border-radius: 20px;
 }
 .stats-segments {
   display: inline-flex;

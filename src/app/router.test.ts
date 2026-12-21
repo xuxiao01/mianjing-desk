@@ -32,7 +32,9 @@ describe('精简导航与旧链接兼容', () => {
       expect(wrapper.get('.brand').text()).toBe('X²');
       expect(wrapper.get('.mobile-brand').text()).toBe('X²');
       for (const selector of ['.brand img', '.mobile-topbar img']) {
-        expect(wrapper.get(selector).attributes('src')).toBe('/mianjing/brand/x2-penguins-256.png');
+        expect(wrapper.get(selector).attributes('src')).toMatch(
+          /^\/mianjing\/brand\/x2-penguins-256\.png\?v=[a-f0-9]+$/,
+        );
       }
       expect(wrapper.findAll('nav a').map((link) => link.attributes('href'))).toEqual([
         '/mianjing/questions',
