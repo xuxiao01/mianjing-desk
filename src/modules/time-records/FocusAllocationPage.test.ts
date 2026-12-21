@@ -665,7 +665,7 @@ it('父任务默认纳入全部子任务，暂停、关闭与刷新保留冻结�
   expect(page!.get('.focus-metrics').text()).toContain('20 分钟');
   expect(page!.get('.focus-metrics').text()).toContain('0.5 枚');
   expect(page!.get('.history-duration').text()).toBe('20 分钟');
-  expect(page!.findAll('.focus-history tbody tr')).toHaveLength(1);
+  expect(page!.findAll('.focus-history .history-row')).toHaveLength(1);
 });
 
 it('倒计时自然结束按准确到点时间计算，提前结束不奖励，放弃需确认', async () => {

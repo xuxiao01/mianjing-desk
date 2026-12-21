@@ -6,6 +6,7 @@ import {
   dateFocusRange,
   focusCalendarDay,
   focusTrend,
+  groupFocusDays,
   summarizeFocus,
 } from './focusStats';
 
@@ -26,6 +27,28 @@ function session(endedAt: number, minutes: number, endedEarly = false): FocusRec
 }
 
 describe('统计日期口径', () => {
+  it('每日时间线保留精确时长和各等级奖励，与统计页一致', () => {
+    const midnight = Date.UTC(2026, 11, 8, 16);
+    const records = [
+      session(midnight + 10 * minuteMs, 50),
+      session(midnight - 60 * minuteMs, 35),
+      session(midnight - 120 * minuteMs, 12),
+      session(midnight - 140 * minuteMs, 1.4, true),
+      session(midnight - 150 * minuteMs, 1.4, true),
+      { ...session(midnight, 25), openedAt: null },
+    ];
+    const grouped = groupFocusDays(records, 'Asia/Shanghai');
+    expect(grouped.map((d) => d.start)).toEqual([day(2026, 12, 9), day(2026, 12, 8)]);
+    expect(grouped[0]!.records).toEqual([records[5]]);
+    const earlier = grouped[1]!;
+    expect(earlier.records).toEqual(records.slice(0, 5));
+    expect(earlier).toMatchObject(
+      summarizeFocus(records, dateFocusRange(day(2026, 12, 8)), 'Asia/Shanghai'),
+    );
+    expect(earlier.counts).toEqual({ regular: 0.5, silver: 1, gold: 1 });
+    expect(formatStudyTime(earlier.elapsedMs)).toBe('1 小时 40 分钟');
+  });
+
   it('账号统计在北京时间午夜切日', () => {
     const midnight = Date.UTC(2026, 11, 6, 16);
     expect(focusCalendarDay(midnight - 1, 'Asia/Shanghai')).toBe(day(2026, 12, 6));

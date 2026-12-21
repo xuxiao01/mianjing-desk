@@ -81,6 +81,28 @@ export function focusRecordTime(record: FocusRecord, timeZone?: string): number 
   return timeZone ? focusCalendarDay(timestamp, timeZone) : timestamp;
 }
 
+interface FocusDay extends FocusBucket {
+  records: FocusRecord[];
+}
+
+export function groupFocusDays(records: readonly FocusRecord[], timeZone?: string): FocusDay[] {
+  const days = new Map<number, FocusDay>();
+  for (const record of records) {
+    const start = focusCalendarDay(record.openedAt ?? record.endedAt, timeZone);
+    let day = days.get(start);
+    if (!day) {
+      day = { start, records: [], ...emptyTotals() };
+      days.set(start, day);
+    }
+    day.records.push(record);
+    addRecord(day, record);
+  }
+  for (const day of days.values()) {
+    day.records.sort((a, b) => focusRecordTime(b) - focusRecordTime(a) || b.endedAt - a.endedAt);
+  }
+  return [...days.values()].sort((a, b) => b.start - a.start);
+}
+
 export function summarizeFocus(
   records: readonly FocusRecord[],
   range: FocusRange,

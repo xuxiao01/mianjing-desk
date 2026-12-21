@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
-import { NButton, NPagination, useDialog, type DialogReactive } from 'naive-ui';
+import { NButton, useDialog, type DialogReactive } from 'naive-ui';
 import { ChartColumnIncreasing, ListTodo } from 'lucide-vue-next';
 import { personalScope } from '@/modules/personal/access';
 import PageHeading from '@/shared/components/PageHeading.vue';
+import FocusHistory from './FocusHistory.vue';
 import FocusTimerCard from './FocusTimerCard.vue';
 import TomatoGlyph from './TomatoGlyph.vue';
 import {
@@ -36,13 +37,6 @@ const notify = useFocusMessages(timer);
 const recordsHeading = ref<HTMLElement>();
 let confirmation: DialogReactive | undefined;
 let deleting = false;
-const pageSize = 10;
-const page = ref(1);
-const pageCount = computed(() => Math.max(1, Math.ceil(records.value.length / pageSize)));
-const sortedRecords = computed(() => [...records.value].sort((a, b) => b.endedAt - a.endedAt));
-watch(pageCount, (count) => {
-  page.value = Math.min(page.value, count);
-});
 const todayDate = computed(() => focusCalendarDay(now.value, statsTimeZone.value));
 const today = computed(() => {
   const { elapsedMs, count, counts } = summarizeFocus(
@@ -57,50 +51,9 @@ const today = computed(() => {
   };
 });
 
-const dateFormat = computed(
-  () =>
-    new Intl.DateTimeFormat('zh-CN', {
-      timeZone: statsTimeZone.value,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }),
-);
-const timeFormat = computed(
-  () =>
-    new Intl.DateTimeFormat('zh-CN', {
-      timeZone: statsTimeZone.value,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }),
-);
-
-function recordTime({ openedAt, elapsedMs }: FocusRecord) {
-  if (openedAt === null) {
-    const detail = '未记录开始时间';
-    return { date: '—', detail, timeLabel: detail };
-  }
-  const end = openedAt + elapsedMs;
-  const date = dateFormat.value.format(openedAt);
-  const endDate = dateFormat.value.format(end);
-  const endTime = timeFormat.value.format(end);
-  const endLabel = endDate === date ? endTime : `${endDate} ${endTime}`;
-  const detail = `${timeFormat.value.format(openedAt)} – ${endLabel}`;
-  return { date, detail, timeLabel: `${date} ${detail}` };
-}
-
-const visibleRows = computed(() => {
-  const start = (page.value - 1) * pageSize;
-  return sortedRecords.value
-    .slice(start, start + pageSize)
-    .map((record) => ({ record, ...recordTime(record) }));
-});
-
-function confirmRemoval(record: FocusRecord, timeLabel: string, event: MouseEvent) {
+function confirmRemoval(record: FocusRecord, timeLabel: string, trigger: HTMLElement) {
   if (confirmation) return;
   const scope = personalScope.value;
-  const trigger = event.currentTarget as HTMLElement;
   confirmation = dialog.warning({
     title: '删除学习记录？',
     content: `${timeLabel} · 专注 ${formatStudyTime(record.elapsedMs)}`,
@@ -211,73 +164,13 @@ onUnmounted(() => window.clearInterval(dayRefresh));
     </div>
     <p v-else-if="loadingRecords" class="history-message muted" role="status">正在读取学习记录…</p>
     <p v-else-if="!records.length" class="history-message muted">暂无学习记录</p>
-    <template v-else>
-      <table class="focus-history">
-        <colgroup>
-          <col class="history-time-col" />
-          <col class="history-duration-col" />
-          <col />
-          <col class="history-action-col" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th scope="col">时间</th>
-            <th scope="col">专注用时</th>
-            <th scope="col">番茄</th>
-            <th scope="col" class="history-action">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="{ record, date, detail, timeLabel } in visibleRows" :key="record.id">
-            <td>
-              <span class="history-date">{{ date }}</span>
-              <span class="record-detail">{{ detail }}</span>
-            </td>
-            <td class="history-duration">
-              <template
-                v-for="(part, index) in focusDurationParts(record.elapsedMs)"
-                :key="part.unit"
-              >
-                {{ index ? ' ' : '' }}<span>{{ part.value }} {{ part.unit }}</span>
-              </template>
-            </td>
-            <td>
-              <div v-if="record.reward" class="record-tomato">
-                <TomatoGlyph :grade="record.reward.grade" :half="record.reward.count === 0.5" />
-                <div>
-                  {{ tomatoLabels[record.reward.grade] }}
-                  <span class="reward-count">{{ record.reward.count }} 枚</span>
-                </div>
-              </div>
-              <span v-else class="muted">—</span>
-            </td>
-            <td class="history-action">
-              <NButton
-                class="history-delete"
-                quaternary
-                size="small"
-                type="error"
-                :aria-label="`删除 ${timeLabel} 的学习记录`"
-                @click="confirmRemoval(record, timeLabel, $event)"
-              >
-                删除
-              </NButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="records-pagination">
-        <span>共 {{ records.length }} 条</span>
-        <nav v-if="pageCount > 1" aria-label="专注记录分页">
-          <NPagination
-            v-model:page="page"
-            :page-size="pageSize"
-            :item-count="records.length"
-            :page-slot="5"
-          />
-        </nav>
-      </div>
-    </template>
+    <FocusHistory
+      v-else
+      :key="personalScope ?? 'anonymous'"
+      :records="records"
+      :time-zone="statsTimeZone"
+      @remove="confirmRemoval"
+    />
   </section>
 </template>
 
@@ -296,6 +189,11 @@ onUnmounted(() => window.clearInterval(dayRefresh));
   gap: 8px;
 }
 .records-card {
+  container: history / inline-size;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  margin-top: 16px;
   min-width: 0;
   padding: clamp(16px, 2.2vw, 26px);
   border: 1px solid var(--line);
@@ -402,129 +300,13 @@ onUnmounted(() => window.clearInterval(dayRefresh));
     gap: 22px;
   }
 }
-.records-card {
-  margin-top: 16px;
-}
-.focus-history {
-  width: 100%;
-  margin-top: 16px;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
-  color: var(--text);
-  font-size: 14px;
-}
-.history-time-col {
-  width: 41%;
-}
-.history-duration-col {
-  width: 29%;
-}
-.history-action-col {
-  width: 80px;
-}
-.focus-history th {
-  background: var(--surface-2);
-  color: var(--muted);
-  font-weight: 600;
-  text-align: left;
-}
-.focus-history th:first-child {
-  border-radius: 6px 0 0 6px;
-}
-.focus-history th:last-child {
-  border-radius: 0 6px 6px 0;
-}
-.focus-history th,
-.focus-history td {
-  padding: 10px 12px;
-  overflow-wrap: anywhere;
-}
-.focus-history tbody tr + tr td {
-  border-top: 1px solid var(--line);
-}
-.focus-history .history-action {
-  text-align: center;
-}
-.history-delete {
-  min-width: 44px;
-  min-height: 36px;
-}
-.history-duration {
-  font-variant-numeric: tabular-nums;
-}
-.history-duration span {
-  display: inline-block;
-}
-.history-date,
-.record-detail {
-  display: block;
-  font-variant-numeric: tabular-nums;
-}
-.record-detail {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.record-tomato {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.reward-count {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
 .history-message {
+  grid-column: 1 / -1;
   margin: 0;
   padding: 20px 0 4px;
   text-align: center;
 }
-.records-pagination {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding-top: 16px;
-  color: var(--muted);
-  font-size: 13px;
-}
 .history-message p {
   margin-top: 0;
-}
-@media (max-width: 760px) {
-  .focus-history {
-    font-size: 12px;
-  }
-  .history-time-col {
-    width: 33%;
-  }
-  .history-duration-col {
-    width: 24%;
-  }
-  .history-action-col {
-    width: 50px;
-  }
-  .focus-history th,
-  .focus-history td {
-    padding: 8px 3px;
-  }
-  .history-delete {
-    min-height: 44px;
-  }
-  .record-tomato {
-    gap: 4px;
-  }
-  .record-tomato .tomato-glyph {
-    font-size: 16px;
-  }
-}
-@media (max-width: 360px) {
-  .record-tomato .tomato-glyph {
-    display: none;
-  }
 }
 </style>
