@@ -245,6 +245,25 @@ describe('本地算法做题本界面', () => {
     await boot();
     expect(cardCover()).toBe(NOTEBOOK_COVERS.neptune.src);
   });
+  it('书架分层显示中文副标题，打开和编辑仍使用完整名称', async () => {
+    const name = 'CodeTop高频算法题-基础题';
+    repo.create(name, 'saturn');
+    await boot();
+    const link = wrapper.get('.notebook-card-link');
+    expect(link.get('.notebook-card-name').text()).toBe('CodeTop高频算法题');
+    expect(link.get('.book-subtitle').text()).toBe('基础题');
+    expect(link.attributes('aria-label')).toBe('打开做题本：' + name);
+    expect(link.attributes('title')).toBe(name);
+    await click(name + '的更多操作');
+    await click('编辑');
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="做题本名称"]')?.value).toBe(
+      name,
+    );
+    await typeName('Front-end');
+    await click('保存');
+    expect(link.get('.notebook-card-name').text()).toBe('Front-end');
+    expect(link.find('.book-subtitle').exists()).toBe(false);
+  });
   it('同名题本可分别打开；子路径链接不丢前缀，刷新后恢复原题本', async () => {
     const first = repo.create('算法').notebook;
     const second = repo.create('算法').notebook;

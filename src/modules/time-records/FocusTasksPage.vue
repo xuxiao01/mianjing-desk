@@ -12,7 +12,7 @@ import {
 } from 'naive-ui';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import FocusTaskRow from './FocusTaskRow.vue';
-import { formatClock, formatStudyTime } from './focusModel';
+import { formatStudyTime } from './focusModel';
 import {
   focusTaskTitleLimit,
   groupFocusChildren,
@@ -36,8 +36,6 @@ const {
   session,
   roundTasks,
   roundParents,
-  running,
-  currentElapsed,
   records,
   readFailed: recordsReadFailed,
   loadingRecords,
@@ -97,11 +95,6 @@ const roundTaskIds = computed(() => {
   for (const id of roundParents.value.keys()) ids.add(id);
   return ids;
 });
-const roundSeconds = computed(() => Math.floor(currentElapsed.value / 1000));
-const roundNote = computed(() => {
-  const status = session.value.pending ? '待保存' : running.value ? '专注中' : '已暂停';
-  return `${status} · 本轮 ${session.value.pending ? formatStudyTime(currentElapsed.value) : formatClock(roundSeconds.value, true)}`;
-});
 
 onMounted(reloadRecords);
 onBeforeUnmount(() => confirmation?.destroy());
@@ -133,7 +126,7 @@ function rowState(task: FocusTask) {
     task,
     saving: saving.value,
     duration: durationLabel(task.id),
-    roundNote: roundTaskIds.value.has(task.id) ? roundNote.value : undefined,
+    inCurrentRound: roundTaskIds.value.has(task.id),
     toggleBlock: toggleBlock(task),
     hasChildren: children.length > 0,
     canAddChild: !task.parentId && task.completedAt === null,

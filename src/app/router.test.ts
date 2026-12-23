@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount, flushPromises } from '@vue/test-utils';
+import { NDropdown } from 'naive-ui';
 import { router as appRouter } from './router';
 import DeskLayout from '@/layouts/DeskLayout.vue';
-import { canEdit } from '@/modules/auth/session';
+import { canEdit, identity } from '@/modules/auth/session';
 
 vi.mock('@/modules/auth/session', async () => {
   const { ref } = await import('vue');
@@ -114,6 +115,35 @@ describe('精简导航与旧链接兼容', () => {
       expect(wrapper.classes()).toContain('is-compact');
     } finally {
       wrapper.unmount();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('桌面账号菜单仅保留退出，侧栏收起和展开时均向右打开', async () => {
+    const router = makeRouter();
+    await router.push('/time-records');
+    identity.value = { role: 'guest', user: null, canEdit: false, isAdmin: false };
+    const key = 'x2.sidebar.collapsed';
+    localStorage.setItem(key, 'true');
+    const wrapper = mount(DeskLayout, {
+      global: { plugins: [router], stubs: { RouterView: true } },
+    });
+    try {
+      const account = wrapper.get('[aria-label="当前账号，游客 · 本地记录"]');
+      const menu = wrapper.getComponent(NDropdown);
+      expect(menu.props('placement')).toBe('right');
+      await wrapper.get('[aria-label="展开侧栏"]').trigger('click');
+      expect(menu.props('placement')).toBe('right');
+      await account.trigger('click');
+      await flushPromises();
+      expect(account.attributes('aria-expanded')).toBe('true');
+      expect(document.querySelector('[role="menu"]')?.textContent?.trim()).toBe('退出登录');
+      await account.trigger('keydown', { key: 'Escape' });
+      expect(account.attributes('aria-expanded')).toBe('false');
+      expect(router.currentRoute.value.path).toBe('/time-records');
+    } finally {
+      wrapper.unmount();
+      identity.value = null;
       localStorage.removeItem(key);
     }
   });

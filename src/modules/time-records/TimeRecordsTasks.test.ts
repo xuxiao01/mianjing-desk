@@ -219,11 +219,11 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   ).toEqual(['true', 'true', 'true']);
   await taskMenu('复习图论').trigger('keydown', { key: 'Escape' });
   expect(taskMenu('复习图论').attributes('aria-expanded')).toBe('false');
-  expect(page.get('.task-note').text()).toBe('专注中 · 本轮 00:00:00');
+  expect(page.get('[aria-label="待办任务"]').text()).not.toContain('本轮');
   vi.setSystemTime(Date.now() + 3000);
   window.dispatchEvent(new Event('pageshow'));
   await nextTick();
-  expect(page.get('.task-note').text()).toBe('专注中 · 本轮 00:00:03');
+  expect(page.get('[aria-label="待办任务"]').text()).not.toContain('00:00:03');
   expect(page.findAll('.task-duration').map((item) => item.text())).toEqual(['0 分钟', '0 分钟']);
   await page.get('[aria-label="完成 整理错题"]').trigger('click');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('整理错题');
@@ -236,7 +236,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   vi.setSystemTime(Date.now() + 10000);
   window.dispatchEvent(new Event('pageshow'));
   await nextTick();
-  expect(page.get('.task-note').text()).toBe('已暂停 · 本轮 00:00:03');
+  expect(page.get('[aria-label="待办任务"]').text()).not.toContain('已暂停');
   await follow('/time-records');
   expect(page.get('[role="timer"]').text()).toBe('00:00:03');
   expect(page.get('.focus-task-summary-heading strong').text()).toBe('复习图论');
@@ -254,7 +254,7 @@ it('独立入口互相导航，运行和暂停时保留本轮任务，保存后�
   await click('结束并记录');
   await submitRecord();
   await follow('/time-records/tasks');
-  expect(page.get('.task-note').text()).toBe('待保存 · 本轮 不足 1 分钟');
+  expect(page.get('[aria-label="待办任务"]').text()).not.toContain('待保存');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 复习图论"]').element.disabled).toBe(true);
   expect(page.get('[aria-label="待办任务"] .task-duration').text()).toBe('0 分钟');
   write.mockRestore();
@@ -337,7 +337,6 @@ it('多任务使用同一个任务清单，分配后时长和统计来自同一�
   expect(readFocusRecords()[0]?.parentTask?.title).toBe('算法复习');
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(true);
   await page.get('[aria-label="完成 复习网络"]').trigger('click');
-  expect(page.get('[aria-label="待办任务"]').find('.task-note').exists()).toBe(false);
   expect(page.get<HTMLButtonElement>('[aria-label="完成 算法复习"]').element.disabled).toBe(false);
   await page.get('[aria-label="完成 算法复习"]').trigger('click');
   expect(page.get('[aria-label="已完成任务"]').text()).toContain('算法复习');

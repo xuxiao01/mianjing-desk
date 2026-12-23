@@ -2,7 +2,7 @@
 import { computed, h, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NDropdown } from 'naive-ui';
-import { ChevronDown } from 'lucide-vue-next';
+import { ChevronRight } from 'lucide-vue-next';
 import SidebarIcon from '@/shared/components/SidebarIcon.vue';
 import SidebarHint from '@/shared/components/SidebarHint.vue';
 import { identity, clearSession } from './session';
@@ -20,19 +20,31 @@ const guestContext = computed(() => {
   return localNotebooks ? '本地题本' : '只读';
 });
 const accountLabel = computed(() => [role.value, guestContext.value].filter(Boolean).join(' · '));
-const options = computed(() => [
-  { key: 'identity', label: accountLabel.value, disabled: true },
-  { type: 'divider' as const, key: 'divider' },
+const options = [
   {
     key: 'logout',
     props: { role: 'menuitem' },
     label: '退出登录',
-    icon: () => h(SidebarIcon, { name: 'logout', width: 17, height: 17 }),
+    icon: () => h(SidebarIcon, { name: 'logout', width: 20, height: 20 }),
   },
-]);
+];
+const menuTheme = {
+  borderRadius: '12px',
+  optionHeightMedium: '40px',
+  optionIconSizeMedium: '20px',
+  optionIconPrefixWidthMedium: '48px',
+  optionIconSuffixWidthMedium: '16px',
+  optionColorHover: 'var(--surface-2)',
+  optionTextColor: 'var(--heading)',
+};
 watch([() => route.fullPath, () => props.mobile, () => props.compact], () => {
   open.value = false;
 });
+function dismissMenu(event: KeyboardEvent) {
+  if (!open.value) return;
+  event.stopPropagation();
+  open.value = false;
+}
 async function select(key: string) {
   open.value = false;
   if (key !== 'logout') return;
@@ -47,10 +59,12 @@ async function select(key: string) {
     <NDropdown
       v-model:show="open"
       trigger="click"
-      :placement="mobile ? 'top-start' : 'right-end'"
+      :placement="mobile ? 'top-start' : 'right'"
+      :width="mobile ? 'trigger' : 136"
       :options="options"
       :menu-props="() => ({ role: 'menu' })"
-      :style="{ minWidth: '168px' }"
+      :theme-overrides="menuTheme"
+      :style="{ boxShadow: '0 0 0 1px var(--line), 0 4px 16px rgb(0 0 0 / 7%)' }"
       @select="select"
     >
       <button
@@ -59,6 +73,7 @@ async function select(key: string) {
         aria-haspopup="menu"
         :aria-expanded="open"
         :aria-label="'当前账号，' + accountLabel"
+        @keydown.esc="dismissMenu"
       >
         <SidebarIcon name="account" />
         <span class="sidebar-label account-details">
@@ -66,7 +81,12 @@ async function select(key: string) {
             <span class="session-role">{{ role }}</span>
             <small v-if="guestContext" class="session-context">{{ guestContext }}</small>
           </span>
-          <ChevronDown :size="15" aria-hidden="true" />
+          <ChevronRight
+            class="account-chevron"
+            :class="{ 'points-up': mobile }"
+            :size="16"
+            aria-hidden="true"
+          />
         </span>
       </button>
     </NDropdown>
@@ -80,6 +100,16 @@ async function select(key: string) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.account-chevron {
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+.account-chevron.points-up {
+  transform: rotate(-90deg);
+}
+[aria-expanded='true'] .account-chevron {
+  transform: rotate(90deg);
 }
 .session-context {
   display: block;

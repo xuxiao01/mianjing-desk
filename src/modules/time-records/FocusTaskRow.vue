@@ -7,7 +7,7 @@ import type { FocusTask } from './focusTasks';
 const props = defineProps<{
   task: FocusTask;
   duration: string;
-  roundNote?: string;
+  inCurrentRound: boolean;
   saving?: boolean;
   expanded?: boolean;
   canAddChild?: boolean;
@@ -24,7 +24,7 @@ const emit = defineEmits<{
 
 const menuOpen = ref(false);
 const menuTrigger = ref<HTMLButtonElement>();
-const taskLocked = computed(() => !!props.roundNote || !!props.saving);
+const taskLocked = computed(() => props.inCurrentRound || !!props.saving);
 const options = computed<DropdownOption[]>(() =>
   [
     ...(props.canAddChild ? [{ label: '添加子任务', key: 'add-child' }] : []),
@@ -66,21 +66,18 @@ function selectAction(action: string | number) {
           <Check v-if="task.completedAt !== null" :size="13" :stroke-width="2.5" />
         </span>
       </button>
-      <div class="task-main">
-        <div class="task-name">
-          <button
-            v-if="hasChildren"
-            class="task-expand"
-            type="button"
-            :aria-label="(expanded ? '收起 ' : '展开 ') + task.title + '的子任务'"
-            :aria-expanded="expanded"
-            @click="emit('expand')"
-          >
-            <ChevronRight :size="16" aria-hidden="true" />
-          </button>
-          <span class="task-title">{{ task.title }}</span>
-        </div>
-        <span v-if="roundNote" class="task-note">{{ roundNote }}</span>
+      <div class="task-name">
+        <button
+          v-if="hasChildren"
+          class="task-expand"
+          type="button"
+          :aria-label="(expanded ? '收起 ' : '展开 ') + task.title + '的子任务'"
+          :aria-expanded="expanded"
+          @click="emit('expand')"
+        >
+          <ChevronRight :size="16" aria-hidden="true" />
+        </button>
+        <span class="task-title">{{ task.title }}</span>
       </div>
       <span class="task-duration">{{ duration }}</span>
       <NDropdown
@@ -99,7 +96,7 @@ function selectAction(action: string | number) {
           :disabled="saving"
           aria-haspopup="menu"
           :aria-expanded="menuOpen"
-          :title="roundNote ? '本轮结束后可改名或删除' : '更多操作'"
+          :title="inCurrentRound ? '本轮结束后可改名或删除' : '更多操作'"
           @keydown.down.prevent="menuOpen = true"
         >
           <MoreHorizontal :size="19" aria-hidden="true" />
@@ -164,11 +161,6 @@ li:last-child > .task-row {
   background: var(--heading);
   color: var(--surface);
 }
-.task-main {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
 .task-name {
   display: flex;
   align-items: center;
@@ -199,13 +191,8 @@ li:last-child > .task-row {
   font-weight: 550;
   overflow-wrap: anywhere;
 }
-.is-done > .task-row .task-title,
-.task-note {
+.is-done > .task-row .task-title {
   color: var(--muted);
-}
-.task-note {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .task-duration {
   max-width: 154px;

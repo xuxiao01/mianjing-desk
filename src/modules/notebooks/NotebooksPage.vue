@@ -7,6 +7,7 @@ import { pageTitle } from '@/shared/brand';
 import PageHeading from '@/shared/components/PageHeading.vue';
 import DataState from '@/shared/components/DataState.vue';
 import NotebookActions from './NotebookActions.vue';
+import NotebookBookCover from './NotebookBookCover.vue';
 import NotebookNameDialog from './NotebookNameDialog.vue';
 import NotebookProblemDialog from './NotebookProblemDialog.vue';
 import NotebookProblems from './NotebookProblems.vue';
@@ -20,7 +21,6 @@ const route = useRoute(),
 const dialog = useDialog(),
   message = useMessage();
 const layoutConfig = reactive({
-  cardMinWidth: 240,
   nameDialogWidth: 480,
   problemDialogWidth: 440,
   countDialogWidth: 360,
@@ -141,7 +141,6 @@ watch(
     ref="root"
     class="notebooks-page"
     :class="{ 'notebooks-page--detail': notebook && !store.error.value }"
-    :style="{ '--notebook-card-min-width': layoutConfig.cardMinWidth + 'px' }"
   >
     <template v-if="!selectedId">
       <PageHeading title="算法做题本"
@@ -219,16 +218,7 @@ watch(
             :title="item.name"
             :aria-label="'打开做题本：' + item.name"
           >
-            <img
-              class="notebook-card-cover"
-              :src="NOTEBOOK_COVERS[item.cover].src"
-              alt=""
-              loading="lazy"
-              decoding="async"
-            />
-            <div class="notebook-card-caption">
-              <span class="notebook-card-name">{{ item.name }}</span>
-            </div>
+            <NotebookBookCover :cover="item.cover" :name="item.name" />
           </RouterLink>
           <div class="notebook-card-actions">
             <NotebookActions
@@ -275,7 +265,7 @@ watch(
               class="notebook-cover-option"
               :class="{ 'notebook-cover-option--selected': editor.cover === id }"
             >
-              <img :src="cover.src" alt="" decoding="async" />
+              <NotebookBookCover :cover="id" />
               <span class="notebook-cover-choice-label">
                 <input v-model="editor.cover" type="radio" name="notebook-cover" :value="id" />
                 {{ cover.label }}
@@ -327,53 +317,54 @@ watch(
 }
 .notebook-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--notebook-card-min-width)), 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 196px), 1fr));
+  gap: 32px;
 }
 .notebook-card {
   position: relative;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  transition: border-color 120ms;
+  width: 100%;
+  max-width: 230px;
+  border-radius: 3% 5% 5% 3%;
+  box-shadow:
+    0 2px 3px #0002,
+    0 10px 20px -8px #10080042,
+    0 20px 26px -20px #20100533;
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
 }
-.notebook-card:hover {
-  border-color: var(--line-strong);
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .notebook-card:hover {
+    transform: translateY(-4px);
+    box-shadow:
+      0 3px 5px #0002,
+      0 16px 24px -9px #10080052,
+      0 24px 28px -20px #20100544;
+  }
 }
 .notebook-card-link {
   display: block;
-  overflow: hidden;
-  border-radius: 7px;
-}
-.notebook-card-cover {
-  display: block;
-  width: 100%;
-  aspect-ratio: 2.4;
-  background: var(--surface-2);
-  object-fit: cover;
-}
-.notebook-card-caption {
-  display: flex;
-  align-items: center;
-  min-height: 56px;
-  padding: 10px 54px 10px 16px;
-}
-.notebook-card-name {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 26px;
-  color: var(--heading);
+  border-radius: inherit;
 }
 .notebook-card-actions {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
+  top: 9%;
+  right: 2.5%;
+  transform: translateY(-50%);
+  line-height: 0;
+}
+.notebook-card-actions :deep(.notebook-menu-trigger) {
+  color: #fffd;
+  border-radius: 50%;
+}
+.notebook-card-actions :deep(.notebook-menu-trigger:is(:hover, [aria-expanded='true'])) {
+  background: #fff2;
+  color: white;
+}
+.notebook-card-actions :deep(.notebook-menu-trigger:focus-visible) {
+  outline-color: white;
+  outline-offset: -2px;
 }
 .notebook-cover-fields {
   min-width: 0;
@@ -388,12 +379,13 @@ watch(
 }
 .notebook-cover-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 .notebook-cover-option {
   display: block;
-  overflow: hidden;
+  min-width: 0;
+  padding: 5px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--surface);
@@ -408,18 +400,12 @@ watch(
   outline: 2px solid var(--primary);
   outline-offset: 1px;
 }
-.notebook-cover-option img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 2.4;
-  background: var(--surface-2);
-  object-fit: cover;
-}
 .notebook-cover-choice-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 9px;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 5px;
   color: var(--text);
   font-size: 13px;
   line-height: 20px;
@@ -478,8 +464,8 @@ watch(
     min-height: 0;
   }
   .notebook-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 134px), 1fr));
+    gap: 22px 14px;
   }
   .notebooks-page :deep(.page-heading) {
     gap: 12px;
@@ -495,6 +481,15 @@ watch(
   }
   .notebooks-page :deep(.heading-actions .n-button) {
     padding: 0 12px;
+  }
+}
+@media (max-width: 460px) {
+  .notebook-cover-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .notebook-cover-option .book {
+    width: 66px;
+    margin-inline: auto;
   }
 }
 </style>
