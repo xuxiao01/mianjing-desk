@@ -9,10 +9,16 @@ enum FocusSite {
         ProcessInfo.processInfo.arguments.contains("--local") ? .local : .production
     }
 
+    private var localPort: Int {
+        guard let text = ProcessInfo.processInfo.environment["X2_LOCAL_PORT"],
+              let port = Int(text), (1024...65535).contains(port) else { return 5178 }
+        return port
+    }
+
     var web: URL {
         switch self {
         case .production: LauncherAction.baseURL
-        case .local: URL(string: "http://127.0.0.1:5178/")!
+        case .local: URL(string: "http://127.0.0.1:\(localPort)/")!
         }
     }
 
@@ -26,7 +32,7 @@ enum FocusSite {
     var keychainAccount: String {
         switch self {
         case .production: "production"
-        case .local: "local"
+        case .local: localPort == 5178 ? "local" : "local-\(localPort)"
         }
     }
 
@@ -81,6 +87,9 @@ struct FocusSnapshot: Decodable, Equatable {
     var pending: Pending? = nil
     var aiGrant: String? = nil
     var aiWaiting: Bool? = nil
+    var aiJobId: String? = nil
+    var workspaceVersion: Int? = nil
+    var workspaceCommand: WorkspaceCommand? = nil
 
     var action: Action? {
         switch phase {
@@ -178,6 +187,23 @@ final class FocusCompanion {
     private var authorization: FocusLogin?
     private var polling = false
     private var analysis: Task<Void, Never>?
+    private var activeJob: String?
+    private let workspace = WorkspaceController()
+
+    private func stopAnalysis() {
+        analysis?.cancel()
+        analysis = nil
+        activeJob = nil
+    }
+
+    private func revokeLocal() {
+        stopAnalysis()
+        if let grant = localGrant {
+            workspace.connect(site: site, grant: grant)
+            workspace.disconnect(erase: true)
+        }
+        localGrant = nil
+    }
     private var grantKey: String { "x2.attribution." + site.keychainAccount }
     private var localGrant: String? {
         get { UserDefaults.standard.string(forKey: grantKey) }
@@ -255,6 +281,12 @@ final class FocusCompanion {
         }
     }
 
+    func woke() {
+        workspace.woke()
+        nextPoll = 0
+        tick()
+    }
+
     func tick() {
         if let authorization {
             if authorization.deadline <= Date(), !polling {
@@ -275,10 +307,29 @@ final class FocusCompanion {
                 let state: FocusSnapshot = try await request("focus-session", token: token)
                 guard self.token == token, !working else { return }
                 accept(state)
-                if state.aiGrant != localGrant { localGrant = nil; analysis?.cancel() }
-                if state.aiWaiting == true, authorized, analysis == nil, let grant = localGrant {
+                guard state.revision == snapshot?.revision else { return }
+                if state.aiGrant != localGrant { revokeLocal(); return }
+                guard let grant = localGrant, authorized else { return }
+                if state.workspaceVersion != nil {
+                    workspace.connect(site: site, grant: grant)
+                    if activeJob != state.aiJobId { stopAnalysis() }
+                    if let command = state.workspaceCommand {
+                        await workspace.handle(command)
+                    }
+                    guard self.token == token, localGrant == grant else { return }
+                    if let report = workspace.report(grant: grant) {
+                        let _: EmptyResult? = try? await request("focus-attributions/device/workspace",
+                            method: "POST", body: JSONEncoder().encode(report), token: token)
+                    }
+                    guard self.token == token, localGrant == grant else { return }
+                    if state.aiWaiting != true { workspace.refresh() }
+                }
+                if state.aiWaiting == true, analysis == nil {
+                    activeJob = state.aiJobId
                     analysis = Task {
-                        defer { analysis = nil }
+                        defer {
+                            if self.activeJob == state.aiJobId { self.analysis = nil; self.activeJob = nil }
+                        }
                         try? await self.process(state, token: token, grant: grant)
                     }
                 }
@@ -314,7 +365,11 @@ final class FocusCompanion {
         }
     }
 
-    private struct Grant: Codable { let grant: String? }
+    private struct Grant: Codable {
+        let grant: String?
+        var indexed: Bool? = nil
+        var jobId: String? = nil
+    }
     private struct Receipt: Decodable { let ticket: String? }
     private struct Upload: Encodable {
         let ticket: String
@@ -326,7 +381,7 @@ final class FocusCompanion {
     func changeAuthorization() {
         guard let token, !working else { return }
         let revoke = authorized
-        if revoke { analysis?.cancel(); localGrant = nil }
+        if revoke { revokeLocal() }
         working = true
         changed()
         Task {
@@ -346,18 +401,33 @@ final class FocusCompanion {
     private func process(_ state: FocusSnapshot, token: String, grant: String) async throws {
         guard state.phase == .review, let pending = state.pending,
               let job: AnalysisRequest = try await requestOptional("focus-attributions/device/claim",
-                method: "POST", body: JSONEncoder().encode(Grant(grant: grant)), token: token),
+                method: "POST", body: JSONEncoder().encode(Grant(grant: grant, indexed: workspace.enabled, jobId: state.aiJobId)), token: token),
               state.revision == job.revision, pending.id == job.roundId,
               self.token == token, localGrant == grant else { return }
         var ticket = job.ticket
         let batches: [[Evidence]]
         let failed: Bool
-        do { batches = try await CodexEvidence.read(job); failed = false }
+        do {
+            try Task.checkCancellation()
+            if state.workspaceVersion != nil {
+                guard job.id == state.aiJobId else { return }
+                batches = try await workspace.read(job)
+            } else {
+                batches = try await CodexEvidence.read(job)
+            }
+            failed = false
+        }
         catch { batches = [[]]; failed = true }
         for (i, events) in batches.enumerated() {
             try Task.checkCancellation()
             guard self.token == token, localGrant == grant, snapshot?.revision == job.revision,
                   UUID(uuidString: job.id) != nil else { return }
+            if state.workspaceVersion != nil {
+                let current: FocusSnapshot = try await request("focus-session", token: token)
+                try Task.checkCancellation()
+                guard current.aiGrant == grant, current.aiJobId == job.id, current.revision == job.revision,
+                      current.pending?.id == job.roundId, self.token == token, localGrant == grant else { return }
+            }
             let data = Upload(ticket: ticket, grant: grant, last: i == batches.count-1, failed: failed, events: events)
             let result: Receipt = try await request("focus-attributions/device/" + job.id + "/evidence",
                 method: "POST", body: JSONEncoder().encode(data), token: token)
@@ -385,8 +455,7 @@ final class FocusCompanion {
 
     private func forgetCredential() throws {
         try keychain.remove()
-        analysis?.cancel()
-        localGrant = nil
+        revokeLocal()
         token = nil
         snapshot = nil
         offline = false
@@ -412,6 +481,7 @@ final class FocusCompanion {
         case FocusFailure.rejected(400, let detail), FocusFailure.rejected(409, let detail):
             message = detail ?? "计时状态已变化。"
         default:
+            workspace.disconnect(erase: false)
             offline = true
             message = "账号计时暂时离线。"
         }

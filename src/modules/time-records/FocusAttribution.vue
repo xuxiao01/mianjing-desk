@@ -154,6 +154,9 @@ function undo() {
   details.value = false;
 }
 const errors: Record<string, string> = {
+  model_timeout: '模型响应超时，请稍后重试或切换模型',
+  connection_error: '无法连接模型服务，请检查网络和服务地址',
+  provider_error: '模型服务拒绝请求，请检查密钥、模型权限或额度',
   incompatible: 'Mac 未能安全读取本轮对话，请检查日志格式及大小',
   empty: '本轮没有可匹配的对话，已保留原分配',
   failed: '模型未能完成分析，请检查配置或稍后重试',
@@ -193,6 +196,11 @@ async function analyze() {
       message.info('请选择读取对话的 Mac');
       return;
     }
+    if (devices.value.find((d) => d.id === device.value)?.workspace?.state === 'paused') {
+      setup.value = true;
+      message.info('本机索引已暂停，请在设置中恢复后再分析');
+      return;
+    }
     const draftVersion = crypto.randomUUID();
     const { fromMs, toMs } = reviewRange.value;
     const added = allocationDraft.value.addedTaskIds;
@@ -218,7 +226,7 @@ async function analyze() {
       void request(base + '/' + jobId, { method: 'DELETE' }).catch(() => {});
       return;
     }
-    const deadline = Date.now() + 140000;
+    const deadline = Date.now() + 440000;
     while (Date.now() < deadline) {
       const reply = await request<{ status: string; result: Analysis | null }>(base + '/' + jobId, {
         signal,
@@ -243,9 +251,11 @@ async function analyze() {
       status.value =
         reply.status === 'waiting'
           ? '等待 Mac…'
-          : reply.status === 'reading'
-            ? '读取中…'
-            : '分析中…';
+          : reply.status === 'preparing'
+            ? '正在准备本轮索引…'
+            : reply.status === 'reading'
+              ? '正在提取相关对话…'
+              : 'AI 正在分析时间分配…';
       await new Promise((resolve) => setTimeout(resolve, 750));
       if (signal.aborted) return;
     }

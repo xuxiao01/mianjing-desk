@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MacWorkspace from './MacWorkspace.vue';
+import { HardDrive } from 'lucide-vue-next';
 import AiSettings from './AiSettings.vue';
 import { request } from '@/shared/api/http';
 import { productName } from '@/shared/brand';
@@ -25,12 +27,21 @@ const {
     queryKey: computed(() => ['focus-devices', identity.value?.user?.id]),
     queryFn: ({ signal }) => focusAccountApi.devices(signal),
     enabled: canEdit,
+    refetchInterval: 4000,
   },
   queryClient,
 );
-const expiry = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' });
 
-async function revokeAI(id: string) {
+function revokeAI(id: string) {
+  dialog.warning({
+    title: '撤销归因授权？',
+    content: 'Mac 下次连接时会停止索引并清除本机索引。保留原始聊天、项目文件和计时同步。',
+    positiveText: '撤销归因授权',
+    negativeText: '取消',
+    onPositiveClick: () => removeGrant(id),
+  });
+}
+async function removeGrant(id: string) {
   try {
     await request('/mianjing/focus-devices/' + id + '/attribution', { method: 'DELETE' });
     await refetch();
@@ -43,7 +54,7 @@ async function revokeAI(id: string) {
 function revoke(id: string) {
   dialog.warning({
     title: '撤销这台 Mac 的授权？',
-    content: '撤销后，这台 Mac 需要重新登录才能控制计时。',
+    content: '这台 Mac 下次连接时会清除本机索引，重新登录后才能控制计时。',
     positiveText: '撤销授权',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -67,6 +78,22 @@ function revoke(id: string) {
 <template>
   <div>
     <PageHeading title="设置" /><AiSettings v-if="canEdit" :key="identity?.user?.id" />
+    <section v-if="canEdit" class="menu-bar-card device-card" aria-labelledby="devices-title">
+      <h2 id="devices-title"><HardDrive :size="19" />本机工作空间</h2>
+      <p v-if="isError">暂时无法读取设备。 <NButton text @click="refetch()">重试</NButton></p>
+      <p v-else-if="isPending" role="status">正在读取授权…</p>
+      <p v-else-if="!devices?.length" class="muted">
+        从 Mac 菜单栏打开 X² 快捷入口，登录并授权 Codex 归因后即可初始化。
+      </p>
+      <MacWorkspace
+        v-for="device in devices"
+        :key="device.id"
+        :device="device"
+        @changed="refetch()"
+        @revoke="revoke(device.id)"
+        @revoke-attribution="revokeAI(device.id)"
+      />
+    </section>
     <section class="menu-bar-card" aria-labelledby="menu-bar-title">
       <h2 id="menu-bar-title">Mac 菜单栏图标</h2>
       <template v-if="isMac">
@@ -81,20 +108,6 @@ function revoke(id: string) {
       </template>
       <p v-else class="muted">请在 Mac 上使用这个设置。</p>
     </section>
-    <section v-if="canEdit" class="menu-bar-card device-card" aria-labelledby="devices-title">
-      <h2 id="devices-title">已授权的 Mac</h2>
-      <p v-if="isError">暂时无法读取授权。 <NButton text @click="refetch()">重试</NButton></p>
-      <p v-else-if="isPending" role="status">正在读取授权…</p>
-      <p v-else-if="!devices?.length">暂无授权设备。可从 Mac 菜单栏打开登录。</p>
-      <div v-for="device in devices" :key="device.id" class="menu-bar-actions">
-        <span>Mac · {{ device.id.slice(0, 6) }} · {{ expiry.format(device.expiresAt) }} 到期</span>
-        <NButton v-if="device.attribution" size="small" @click="revokeAI(device.id)"
-          >撤销归因授权</NButton
-        >
-        <span v-else class="muted">请在 Mac 菜单栏单独授权 Codex 归因</span>
-        <NButton size="small" :disabled="revoking" @click="revoke(device.id)">撤销授权</NButton>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -108,11 +121,14 @@ function revoke(id: string) {
   background: var(--surface);
 }
 .device-card {
-  margin-top: 16px;
+  margin-bottom: 16px;
 }
 .menu-bar-card h2 {
   margin: 0;
   font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .menu-bar-card p {
   margin: 0;
@@ -121,5 +137,11 @@ function revoke(id: string) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+@media (max-width: 660px) {
+  .menu-bar-card {
+    padding: 16px;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

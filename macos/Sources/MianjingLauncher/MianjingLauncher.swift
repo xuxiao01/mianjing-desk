@@ -46,6 +46,8 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         }
         popover.contentViewController = NSHostingController(rootView: panel)
         focus.changed = { [weak self] in self?.refreshFocus() }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
+            name: NSWorkspace.didWakeNotification, object: nil)
         focus.start()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -75,6 +77,10 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
                 setMenuBarVisibility(visibility)
             }
         }
+    }
+
+    @objc private func woke(_ notification: Notification) {
+        focus.woke()
     }
 
     private func refreshFocus() {
@@ -159,8 +165,15 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         case .loginTimer:
             url = focus.loginURL()
         case .attribution:
-            if !focus.authorized {
-                popover.performClose(nil)
+            popover.performClose(nil)
+            if focus.authorized {
+                let alert = NSAlert()
+                alert.messageText = "撤销 Codex 归因授权？"
+                alert.informativeText = "同时停止后台更新和清除本机索引。保留原始聊天、项目文件和计时同步。"
+                alert.addButton(withTitle: "撤销授权")
+                alert.addButton(withTitle: "取消")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            } else {
                 let alert = NSAlert()
                 alert.messageText = "允许 X² 读取本机 Codex 对话用于专注归因？"
                 alert.informativeText = "同一账号在网页点击分析时，将读取本轮时段内此 Mac 用户的 Codex 对话。过滤后通过 X² 发送给设置中授权的模型及备用服务。过滤可能遗漏敏感内容。可随时撤销，已发送的内容无法收回。"

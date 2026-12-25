@@ -38,6 +38,17 @@ export type FocusAction =
 
 export interface FocusDevice {
   attribution?: boolean;
+  workspace?: {
+    state: 'off' | 'building' | 'ready' | 'paused' | 'error';
+    pending?: string;
+    threads: number;
+    messages: number;
+    projects: number;
+    roots: number;
+    bytes: number;
+    since: number;
+    updated: number;
+  };
   id: string;
   createdAt: number;
   expiresAt: number;

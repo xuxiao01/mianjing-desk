@@ -53,7 +53,7 @@ enum CodexEvidence {
 
     // Some Codex versions write only response_item. Never read reasoning,
     // tool payloads, attachments, or injected environment and instruction blocks.
-    private static func visibleMessage(_ type: String, _ payload: [String:Any]) -> (String, String)? {
+    static func visibleMessage(_ type: String, _ payload: [String:Any]) -> (String, String)? {
         if type == "event_msg", let kind = payload["type"] as? String,
            ["user_message", "agent_message"].contains(kind), let text = payload["message"] as? String {
             return (kind == "user_message" ? "user" : "assistant", text)
@@ -146,6 +146,10 @@ enum CodexEvidence {
             guard byteCount <= 1_000_000, events.count <= 4000 else { throw EvidenceError.oversized }
         }
         guard status == SQLITE_DONE else { throw EvidenceError.invalid }
+        return try batches(events)
+    }
+
+    static func batches(_ events: Set<Evidence>) throws -> [[Evidence]] {
         // Keep a request and its visible replies together within the upload budget.
         let ordered = events.sorted { ($0.thread, $0.at) < ($1.thread, $1.at) }
         var batches: [[Evidence]] = [[]]
@@ -171,13 +175,16 @@ enum CodexEvidence {
         return batches
     }
 
-    private static func repository(_ start: URL) -> URL {
+    static func repository(_ start: URL) -> URL {
         var dir = start
         while dir.path != "/" && !dir.path.isEmpty {
             let git = dir.appendingPathComponent(".git")
             var folder: ObjCBool = false
             if FileManager.default.fileExists(atPath: git.path, isDirectory: &folder) {
                 if folder.boolValue { return dir }
+                guard let info = try? git.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]),
+                      info.isRegularFile == true, info.isSymbolicLink == false,
+                      let size = info.fileSize, size < 8192 else { return dir }
                 if let data = try? String(contentsOf: git, encoding: .utf8), data.hasPrefix("gitdir: "),
                    let range = data.range(of: "/.git/worktrees/") {
                     return URL(fileURLWithPath: String(data[..<range.lowerBound].dropFirst(8)))
