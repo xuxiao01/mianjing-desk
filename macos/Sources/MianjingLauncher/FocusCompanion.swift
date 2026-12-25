@@ -77,6 +77,10 @@ struct FocusSnapshot: Decodable, Equatable {
     let taskLabel: String
     let canStart: Bool
     let round: Round?
+    struct Pending: Decodable, Equatable { let id: String }
+    var pending: Pending? = nil
+    var aiGrant: String? = nil
+    var aiWaiting: Bool? = nil
 
     var action: Action? {
         switch phase {
@@ -173,6 +177,13 @@ final class FocusCompanion {
     private var token: String?
     private var authorization: FocusLogin?
     private var polling = false
+    private var analysis: Task<Void, Never>?
+    private var grantKey: String { "x2.attribution." + site.keychainAccount }
+    private var localGrant: String? {
+        get { UserDefaults.standard.string(forKey: grantKey) }
+        set { UserDefaults.standard.set(newValue, forKey: grantKey) }
+    }
+    var authorized: Bool { localGrant != nil && snapshot?.aiGrant == localGrant }
     private var nextPoll = 0.0
     private var syncedAt = 0.0
     private(set) var snapshot: FocusSnapshot?
@@ -186,7 +197,7 @@ final class FocusCompanion {
         keychain = DeviceKeychain(account: site.keychainAccount)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 10
+        config.timeoutIntervalForResource = 120
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         http = URLSession(configuration: config, delegate: FocusHTTPDelegate(), delegateQueue: nil)
     }
@@ -264,6 +275,13 @@ final class FocusCompanion {
                 let state: FocusSnapshot = try await request("focus-session", token: token)
                 guard self.token == token, !working else { return }
                 accept(state)
+                if state.aiGrant != localGrant { localGrant = nil; analysis?.cancel() }
+                if state.aiWaiting == true, authorized, analysis == nil, let grant = localGrant {
+                    analysis = Task {
+                        defer { analysis = nil }
+                        try? await self.process(state, token: token, grant: grant)
+                    }
+                }
             } catch {
                 guard self.token == token, !working else { return }
                 failed(error)
@@ -296,6 +314,58 @@ final class FocusCompanion {
         }
     }
 
+    private struct Grant: Codable { let grant: String? }
+    private struct Receipt: Decodable { let ticket: String? }
+    private struct Upload: Encodable {
+        let ticket: String
+        let grant: String
+        let last: Bool
+        let failed: Bool
+        let events: [Evidence]
+    }
+    func changeAuthorization() {
+        guard let token, !working else { return }
+        let revoke = authorized
+        if revoke { analysis?.cancel(); localGrant = nil }
+        working = true
+        changed()
+        Task {
+            defer { working = false; changed(); nextPoll = 0 }
+            do {
+                let result: Grant = try await request("focus-attributions/device/grant",
+                    method: revoke ? "DELETE" : "POST", token: token)
+                guard self.token == token else { return }
+                localGrant = result.grant
+                snapshot?.aiGrant = result.grant
+            } catch {
+                message = "归因授权未同步，请检查网络或在网页撤销。"
+            }
+        }
+    }
+
+    private func process(_ state: FocusSnapshot, token: String, grant: String) async throws {
+        guard state.phase == .review, let pending = state.pending,
+              let job: AnalysisRequest = try await requestOptional("focus-attributions/device/claim",
+                method: "POST", body: JSONEncoder().encode(Grant(grant: grant)), token: token),
+              state.revision == job.revision, pending.id == job.roundId,
+              self.token == token, localGrant == grant else { return }
+        var ticket = job.ticket
+        let batches: [[Evidence]]
+        let failed: Bool
+        do { batches = try await CodexEvidence.read(job); failed = false }
+        catch { batches = [[]]; failed = true }
+        for (i, events) in batches.enumerated() {
+            try Task.checkCancellation()
+            guard self.token == token, localGrant == grant, snapshot?.revision == job.revision,
+                  UUID(uuidString: job.id) != nil else { return }
+            let data = Upload(ticket: ticket, grant: grant, last: i == batches.count-1, failed: failed, events: events)
+            let result: Receipt = try await request("focus-attributions/device/" + job.id + "/evidence",
+                method: "POST", body: JSONEncoder().encode(data), token: token)
+            guard let next = result.ticket else { return }
+            ticket = next
+        }
+    }
+
     func logout() {
         guard let token, !working else { return }
         working = true
@@ -315,6 +385,8 @@ final class FocusCompanion {
 
     private func forgetCredential() throws {
         try keychain.remove()
+        analysis?.cancel()
+        localGrant = nil
         token = nil
         snapshot = nil
         offline = false
@@ -359,6 +431,7 @@ final class FocusCompanion {
     ) async throws -> Value? {
         var request = URLRequest(url: site.api.appendingPathComponent(path))
         request.httpMethod = method
+        if path.hasSuffix("/evidence") { request.timeoutInterval = 110 }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body {

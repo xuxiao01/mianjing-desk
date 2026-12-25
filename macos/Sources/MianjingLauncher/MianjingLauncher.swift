@@ -79,6 +79,7 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
 
     private func refreshFocus() {
         state.focus = focus.snapshot
+        state.authorized = focus.authorized
         state.signedIn = focus.signedIn
         state.awaitingApproval = focus.awaitingApproval
         state.working = focus.working
@@ -157,6 +158,18 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         switch action {
         case .loginTimer:
             url = focus.loginURL()
+        case .attribution:
+            if !focus.authorized {
+                popover.performClose(nil)
+                let alert = NSAlert()
+                alert.messageText = "允许 X² 读取本机 Codex 对话用于专注归因？"
+                alert.informativeText = "同一账号在网页点击分析时，将读取本轮时段内此 Mac 用户的 Codex 对话。过滤后通过 X² 发送给设置中授权的模型及备用服务。过滤可能遗漏敏感内容。可随时撤销，已发送的内容无法收回。"
+                alert.addButton(withTitle: "允许归因")
+                alert.addButton(withTitle: "取消")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            focus.changeAuthorization()
+            return
         case .logoutTimer:
             focus.logout()
             return

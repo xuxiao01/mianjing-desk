@@ -27,6 +27,8 @@ export type FocusAction =
   | { action: 'pause' | 'resume' | 'finish' | 'discard'; roundId: string }
   | {
       action: 'save';
+      fromMs?: number;
+      toMs?: number;
       roundId: string;
       elapsedMs: number;
       shares?: number[];
@@ -35,6 +37,7 @@ export type FocusAction =
     };
 
 export interface FocusDevice {
+  attribution?: boolean;
   id: string;
   createdAt: number;
   expiresAt: number;

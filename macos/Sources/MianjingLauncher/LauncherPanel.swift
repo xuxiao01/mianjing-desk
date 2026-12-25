@@ -5,6 +5,7 @@ final class LauncherPanelState: ObservableObject {
     @Published private(set) var focusedAction: LauncherAction?
     @Published var openFailed = false
     @Published var focus: FocusSnapshot?
+    @Published var authorized = false
     @Published var signedIn = false
     @Published var awaitingApproval = false
     @Published var working = false
@@ -17,7 +18,7 @@ final class LauncherPanelState: ObservableObject {
         else if working || offline || focus == nil { timer = [] }
         else { timer = [.timerControl] }
         return timer + [.timeRecords, .questions, .notebooks]
-            + (signedIn && !working ? [.logoutTimer] : []) + [.quit]
+            + (signedIn && !working ? [.attribution, .logoutTimer] : []) + [.quit]
     }
 
     var controlTitle: String {
@@ -90,6 +91,7 @@ struct LauncherPanel: View {
                     .padding(.vertical, 4)
             }
             Divider().padding(.vertical, 4)
+            if state.actions.contains(.attribution) { command(.attribution) }
             if state.actions.contains(.logoutTimer) { command(.logoutTimer) }
             command(.quit)
         }
@@ -111,7 +113,7 @@ struct LauncherPanel: View {
                         .frame(width: 22)
                         .accessibilityHidden(true)
                 }
-                Text(action == .timerControl ? state.controlTitle : action.title)
+                Text(action == .timerControl ? state.controlTitle : (action == .attribution && state.authorized ? "撤销 Codex 归因" : action.title))
                     .font(.system(size: 14))
             }
             .padding(.horizontal, 10)

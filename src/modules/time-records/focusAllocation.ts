@@ -56,7 +56,7 @@ export function remainingFocusShare(percentages: readonly number[], fixed: Reado
   }, 100);
 }
 
-function distributeRemainingShares(
+export function distributeRemainingShares(
   percentages: readonly number[],
   fixed: ReadonlySet<number>,
   weights: readonly number[],

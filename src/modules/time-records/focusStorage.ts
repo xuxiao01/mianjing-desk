@@ -195,6 +195,7 @@ export function storeAccountReview(owner: number, revision: number, session: Foc
         JSON.stringify({
           revision,
           roundId: pending.id,
+          correctedFrom: session.correctedFrom,
           allocations: pending.allocations,
           durationDraft,
           allocationDraft,
@@ -215,6 +216,13 @@ export function restoreAccountReview(
   try {
     const saved = parseObject(sessionStorage.getItem(reviewKey(owner)));
     if (saved?.roundId !== pending.id || saved.revision !== revision) return session;
+    if (
+      typeof saved.correctedFrom === 'number' &&
+      Number.isSafeInteger(saved.correctedFrom) &&
+      pending.openedAt &&
+      Math.abs(saved.correctedFrom - pending.openedAt) <= 86400000
+    )
+      session = { ...session, correctedFrom: saved.correctedFrom };
     const rows = saved.allocations;
     const durationDraft = session.durationDraft
       ? (readDurationDraft(saved.durationDraft, !!rows, pending.elapsedMs) ?? session.durationDraft)

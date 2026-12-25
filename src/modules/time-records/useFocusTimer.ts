@@ -111,6 +111,7 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
     selectedTaskId: snapshot.selectedTaskId ?? undefined,
     excludedSubtaskIds: snapshot.excludedSubtaskIds,
     round: snapshot.round,
+    correctedFrom: keepDraft ? session.value.correctedFrom : undefined,
     pending: keepDraft ? session.value.pending : snapshot.pending,
     durationDraft: keepDraft
       ? session.value.durationDraft
@@ -244,6 +245,47 @@ const reviewRecord = computed(() => {
     reward: pending.status === 'completed' ? tomatoFor(elapsedMs) : null,
   };
 });
+const reviewRange = computed(() => {
+  const record = reviewRecord.value,
+    pending = session.value.pending;
+  if (!record || !pending?.openedAt || !cloud.value) return null;
+  const changed =
+    session.value.correctedFrom !== undefined || record.elapsedMs !== pending.elapsedMs;
+  const fromMs = session.value.correctedFrom ?? pending.openedAt;
+  const toMs = changed ? fromMs + record.elapsedMs : record.endedAt;
+  return { fromMs, toMs, changed };
+});
+function setRange(fromMs: number, toMs: number) {
+  const record = reviewRecord.value;
+  if (
+    !record ||
+    reviewLocked.value ||
+    !Number.isSafeInteger(fromMs) ||
+    !Number.isSafeInteger(toMs) ||
+    toMs - fromMs < 1000
+  )
+    return;
+  const elapsedMs = durationDraft.value ? toMs - fromMs : record.elapsedMs;
+  updateSession({
+    correctedFrom: fromMs,
+    durationDraft: durationDraft.value
+      ? { ...durationDraft.value, ...draftFocusDuration(elapsedMs), legacyElapsedMs: elapsedMs }
+      : undefined,
+  });
+}
+function applyShares(values: number[], lockedIds?: string[]) {
+  const draft = allocationDraft.value;
+  if (
+    !draft ||
+    reviewLocked.value ||
+    values.length !== allocations.value.length ||
+    values.some((v) => !Number.isInteger(v) || v < 0) ||
+    values.reduce((a, b) => a + b, 0) !== 100
+  )
+    return;
+  setPercentages(values);
+  if (lockedIds) updateSession({ allocationDraft: { ...draft, fixedTaskIds: [...lockedIds] } });
+}
 const percentages = computed(() => allocations.value.map(({ percent }) => percent));
 const fixedShares = computed(() => {
   const ids = allocationDraft.value?.fixedTaskIds ?? [];
@@ -337,6 +379,10 @@ async function retrySave() {
       const completed = await accountAction({
         action: 'save',
         roundId: record.id,
+        ...(reviewRange.value?.changed && {
+          fromMs: reviewRange.value.fromMs,
+          toMs: reviewRange.value.toMs,
+        }),
         elapsedMs: record.elapsedMs,
         ...(record.allocations?.[0]?.parentTask
           ? { taskShares: record.allocations.map(({ id, percent }) => ({ id, percent })) }
@@ -838,6 +884,10 @@ export function useFocusTimer() {
     durationDraft,
     reviewOpen,
     reviewRecord,
+    reviewRange,
+    setRange,
+    applyShares,
+    revision: () => accountSnapshot?.revision,
     reviewDuration,
     reviewLocked,
     fixedShares,

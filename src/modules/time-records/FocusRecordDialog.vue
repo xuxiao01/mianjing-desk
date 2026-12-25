@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { NButton, NModal } from 'naive-ui';
-import { LockKeyhole, LockKeyholeOpen, Minus, Pencil, Plus, X } from 'lucide-vue-next';
+import { LockKeyhole, LockKeyholeOpen, Minus, Pencil, Plus, Sparkles, X } from 'lucide-vue-next';
+import FocusAttribution from './FocusAttribution.vue';
 import FocusAllocationRing from './FocusAllocationRing.vue';
 import { focusTaskColors } from './focusTaskColors';
 import { allocationRows } from './focusAllocation';
@@ -9,6 +10,8 @@ import { draftFocusDuration, formatStudyTime, type FocusDurationDraft } from './
 import type { FocusTask } from './focusTasks';
 import type { useFocusTimer } from './useFocusTimer';
 
+const ai = ref<InstanceType<typeof FocusAttribution>>();
+const analyzing = ref(false);
 const props = defineProps<{ timer: ReturnType<typeof useFocusTimer>; siblings: FocusTask[] }>();
 const emit = defineEmits<{ closed: [] }>();
 const {
@@ -346,6 +349,8 @@ function averageRemaining() {
 
 async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
+  if (ai.value && !ai.value.commitTime()) return;
+  ai.value?.cancel();
   commitPercent();
   resetSlider();
   editStart.value = null;
@@ -465,6 +470,12 @@ function handleDurationKey(event: KeyboardEvent) {
       </header>
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div class="allocation-body">
+          <FocusAttribution
+            v-if="timer.cloud.value && allocationDraft"
+            ref="ai"
+            :timer="timer"
+            @busy="analyzing = $event"
+          />
           <div :class="{ 'allocation-layout': allocationDraft }">
             <div class="record-duration" :class="'duration-' + durationSize">
               <div class="duration-dial">
@@ -722,7 +733,10 @@ function handleDurationKey(event: KeyboardEvent) {
           </div>
           <p v-if="saveError" class="allocation-error" role="alert">{{ saveError }}</p>
         </div>
-        <div class="allocation-buttons allocation-actions">
+        <div
+          class="allocation-buttons allocation-actions"
+          :class="{ 'with-ai': timer.cloud.value && allocationDraft }"
+        >
           <button
             v-if="candidates.length"
             id="supplement-toggle"
@@ -739,6 +753,13 @@ function handleDurationKey(event: KeyboardEvent) {
 
           <div class="allocation-buttons action-secondary">
             <NButton quaternary :disabled="saving" @click="updateReviewOpen(false)"> 稍后 </NButton>
+            <NButton
+              v-if="timer.cloud.value && allocationDraft"
+              :disabled="!analyzing && (!canAdjustShares || !reviewRecord)"
+              @click="ai?.analyze()"
+              ><template #icon><Sparkles :size="16" /></template
+              >{{ analyzing ? '取消分析' : 'AI 归因分析' }}</NButton
+            >
             <NButton v-if="allocationDraft" :disabled="!canAdjustShares" @click="averageRemaining">
               {{ fixedShares.size ? '均分剩余' : '平均分配' }}
             </NButton>
@@ -1280,5 +1301,26 @@ function handleDurationKey(event: KeyboardEvent) {
 .allocation-error {
   margin: 0;
   color: var(--danger);
+}
+@media (max-width: 540px) {
+  .allocation-actions.with-ai {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .allocation-actions.with-ai .action-secondary {
+    display: contents;
+  }
+  .allocation-actions.with-ai .supplement-toggle {
+    grid-column: 1/-1;
+  }
+  .allocation-actions.with-ai .action-secondary :deep(button:nth-child(1)) {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .allocation-actions.with-ai > :deep(button[type='submit']) {
+    grid-column: 2;
+    grid-row: 3;
+  }
 }
 </style>

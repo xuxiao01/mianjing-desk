@@ -45,6 +45,7 @@ export interface FocusDurationDraft {
 }
 
 export interface FocusRecord {
+  corrected?: boolean;
   id: string;
   mode: FocusMode;
   openedAt: number | null;
@@ -68,6 +69,7 @@ export interface FocusRound {
 }
 
 export interface FocusSession extends FocusSelection {
+  correctedFrom?: number;
   mode: FocusMode;
   minutes: number;
   round: FocusRound | null;

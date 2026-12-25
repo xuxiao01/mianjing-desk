@@ -119,7 +119,14 @@ it('根据版本提交确认，网络失败保留正在编辑的时长并可重�
   });
   await timer.retrySave();
   expect(save).toHaveBeenCalledWith(
-    { action: 'save', roundId: 'round', elapsedMs: 120_000, shares: undefined },
+    {
+      action: 'save',
+      roundId: 'round',
+      elapsedMs: 120_000,
+      fromMs: start,
+      toMs: start + 120_000,
+      shares: undefined,
+    },
     3,
   );
   expect(timer.session.value.pending).toBeNull();
@@ -185,6 +192,8 @@ it('账号刷新后仅恢复相同轮次的补选与锁定，保存按原任务�
       action: 'save',
       roundId: 'round',
       elapsedMs: 65 * minuteMs,
+      fromMs: start,
+      toMs: start + 65 * minuteMs,
       shares: [70, 30],
       additionalTaskIds: ['b'],
     },
@@ -235,4 +244,32 @@ it('账号恢复旧版已编辑草稿时保留原秒数，刷新后仍能精确�
     .mockResolvedValue({ session: { ...idle, revision: 4 }, record });
   await timer.retrySave();
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ elapsedMs: 6944000 }), 3);
+});
+
+it('校正时间跨刷新保留，重新分配与撤销都仅修改当前草稿', async () => {
+  const allocations = ['a', 'b', 'c'].map((id, i) => ({ id, title: id, percent: [20, 40, 40][i] }));
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue({
+    ...review,
+    pending: { ...record, allocations },
+  });
+  const send = vi.spyOn(focusAccountApi, 'send');
+  let timer = openClock();
+  await flushPromises();
+  timer.setRange(start - 30 * minuteMs, start + 60 * minuteMs);
+  timer.fixShare(0);
+  timer.applyShares([20, 60, 20]);
+  expect(timer.reviewRecord.value?.elapsedMs).toBe(90 * minuteMs);
+  expect(timer.fixedShares.value.has(0)).toBe(true);
+  wrapper!.unmount();
+  timer = openClock();
+  await flushPromises();
+  expect(timer.reviewRange.value).toEqual({
+    changed: true,
+    fromMs: start - 30 * minuteMs,
+    toMs: start + 60 * minuteMs,
+  });
+  expect(timer.reviewRecord.value?.allocations?.map((r) => r.percent)).toEqual([20, 60, 20]);
+  timer.applyShares([20, 40, 40], ['a']);
+  expect(timer.reviewRecord.value?.allocations?.map((r) => r.percent)).toEqual([20, 40, 40]);
+  expect(send).not.toHaveBeenCalled();
 });

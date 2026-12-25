@@ -30,7 +30,7 @@ const range = computed(() => {
   const date = dateFormat.format(openedAt ?? endedAt);
   if (openedAt === null) return { date, detail: '未记录开始时间' };
   // Pause gaps and delayed saves do not count toward focused time.
-  const end = openedAt + elapsedMs;
+  const end = props.record.corrected ? endedAt : openedAt + elapsedMs;
   const endDate = dateFormat.format(end);
   const endTime = timeFormat.format(end);
   const endLabel = endDate === date ? endTime : endDate + ' ' + endTime;

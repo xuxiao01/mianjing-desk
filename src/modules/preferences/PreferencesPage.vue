@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AiSettings from './AiSettings.vue';
+import { request } from '@/shared/api/http';
 import { productName } from '@/shared/brand';
 import { NButton, useDialog, useMessage } from 'naive-ui';
 import { useQuery } from '@tanstack/vue-query';
@@ -28,6 +30,16 @@ const {
 );
 const expiry = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' });
 
+async function revokeAI(id: string) {
+  try {
+    await request('/mianjing/focus-devices/' + id + '/attribution', { method: 'DELETE' });
+    await refetch();
+    message.success('归因权限已撤销，计时同步仍可用');
+  } catch {
+    message.error('撤销失败，请重试');
+  }
+}
+
 function revoke(id: string) {
   dialog.warning({
     title: '撤销这台 Mac 的授权？',
@@ -54,7 +66,7 @@ function revoke(id: string) {
 
 <template>
   <div>
-    <PageHeading title="设置" />
+    <PageHeading title="设置" /><AiSettings v-if="canEdit" :key="identity?.user?.id" />
     <section class="menu-bar-card" aria-labelledby="menu-bar-title">
       <h2 id="menu-bar-title">Mac 菜单栏图标</h2>
       <template v-if="isMac">
@@ -75,7 +87,11 @@ function revoke(id: string) {
       <p v-else-if="isPending" role="status">正在读取授权…</p>
       <p v-else-if="!devices?.length">暂无授权设备。可从 Mac 菜单栏打开登录。</p>
       <div v-for="device in devices" :key="device.id" class="menu-bar-actions">
-        <span>Mac 菜单栏 · {{ expiry.format(device.expiresAt) }} 到期</span>
+        <span>Mac · {{ device.id.slice(0, 6) }} · {{ expiry.format(device.expiresAt) }} 到期</span>
+        <NButton v-if="device.attribution" size="small" @click="revokeAI(device.id)"
+          >撤销归因授权</NButton
+        >
+        <span v-else class="muted">请在 Mac 菜单栏单独授权 Codex 归因</span>
         <NButton size="small" :disabled="revoking" @click="revoke(device.id)">撤销授权</NButton>
       </div>
     </section>

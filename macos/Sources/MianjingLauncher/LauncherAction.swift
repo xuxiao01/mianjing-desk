@@ -3,6 +3,7 @@ import Foundation
 enum LauncherAction: String, CaseIterable {
     case timerControl
     case loginTimer
+    case attribution
     case logoutTimer
     case timeRecords
     case questions
@@ -15,6 +16,7 @@ enum LauncherAction: String, CaseIterable {
         switch self {
         case .timerControl: "开始专注"
         case .loginTimer: "登录 X²"
+        case .attribution: "授权 Codex 归因"
         case .logoutTimer: "退出账号"
         case .timeRecords: "打开时间记录"
         case .questions: "打开 X²"
@@ -27,6 +29,7 @@ enum LauncherAction: String, CaseIterable {
         switch self {
         case .timerControl: "play.fill"
         case .loginTimer: "person.crop.circle"
+        case .attribution: "sparkles"
         case .logoutTimer: "xmark.circle"
         case .timeRecords: "clock"
         case .questions: "book"
@@ -39,7 +42,7 @@ enum LauncherAction: String, CaseIterable {
         switch self {
         case .questions, .notebooks: baseURL.appendingPathComponent(rawValue)
         case .timeRecords: baseURL.appendingPathComponent("time-records")
-        case .timerControl, .loginTimer, .logoutTimer, .quit: nil
+        case .timerControl, .loginTimer, .logoutTimer, .attribution, .quit: nil
         }
     }
 }
