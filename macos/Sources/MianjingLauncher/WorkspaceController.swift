@@ -147,7 +147,7 @@ final class WorkspaceController {
             let initial = settings == nil
             guard initial == (command.action == .initialize) else { return }
             if initial && !confirm("允许 X² 在这台 Mac 上持续建立索引？",
-                "首次读取最近 7 天的 Codex 会话，以后在客户端运行时持续读取新增记录，包括未计时时段。历史按需补建。仅在本机保存消息时间、角色、位置及所选文件夹的项目结构，不保存聊天正文。只有主动发起归因时才向已授权模型发送过滤后的本轮对话。可随时暂停或清除。",
+                "首次读取最近 7 天的 Codex 会话，以后在客户端运行时持续读取新增记录，包括未计时时段。历史按需补建。仅在本机保存消息时间、角色、位置及所选文件夹的项目结构，不保存聊天正文。只有主动发起归因时才向已授权模型发送过滤后的本轮对话和会话名称。可随时暂停或清除。",
                 "选择项目文件夹") { return }
             let picker = NSOpenPanel()
             picker.canChooseDirectories = true

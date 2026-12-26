@@ -10,6 +10,7 @@ struct AnalysisRequest: Decodable {
     let fromMs: Int64
     let toMs: Int64
     let spans: [[Int64]]
+    var version: Int? = nil
 
     func validate() throws {
         guard UUID(uuidString: id) != nil, fromMs > 0, toMs > fromMs, toMs - fromMs <= 86_400_000,
@@ -27,9 +28,16 @@ struct Evidence: Encodable, Hashable {
     let label: String
     let role: String
     let text: String
+    var threadTitle: String? = nil
 }
 
 enum CodexEvidence {
+    static func title(_ raw: String) throws -> String? {
+        guard !raw.isEmpty, raw.utf8.count <= 4096 else { return nil }
+        let safe = try redact(raw)
+        return safe.isEmpty ? nil : String(safe.unicodeScalars.prefix(80))
+    }
+
     static func hash(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -88,7 +96,8 @@ enum CodexEvidence {
         }
         defer { sqlite3_close(db) }
         var stmt: OpaquePointer?
-        let sql = "SELECT id, cwd, rollout_path FROM threads WHERE created_at <= ? AND updated_at >= ?"
+        let named = job.version == 2 && sqlite3_table_column_metadata(db, nil, "threads", "name", nil, nil, nil, nil, nil) == SQLITE_OK
+        let sql = "SELECT id, cwd, rollout_path, " + (named ? "name" : "NULL") + " FROM threads WHERE created_at <= ? AND updated_at >= ?"
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw EvidenceError.invalid }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_int64(stmt, 1, job.toMs / 1000 + 1)
@@ -104,6 +113,7 @@ enum CodexEvidence {
             try Task.checkCancellation()
             guard let a = sqlite3_column_text(stmt, 0), let b = sqlite3_column_text(stmt, 1),
                   let c = sqlite3_column_text(stmt, 2) else { continue }
+            let hint = try title(sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "")
             let thread = hash(String(cString: a))
             let file = URL(fileURLWithPath: String(cString: c)).standardizedFileURL.resolvingSymlinksInPath()
             guard ["sessions","archived_sessions"].contains(where: { file.path.hasPrefix(root.appendingPathComponent($0).path + "/") }),
@@ -134,7 +144,7 @@ enum CodexEvidence {
                 if text.isEmpty { continue }
                 guard text.utf8.count < 30000 else { throw EvidenceError.oversized }
                 let event = Evidence(at: at, thread: thread, project: project, label: label,
-                    role: role, text: text)
+                    role: role, text: text, threadTitle: role == "user" ? hint : nil)
                 if type == "event_msg" { primary.insert(event) } else { fallback.insert(event) }
                 bytes += text.utf8.count
                 guard bytes <= 2_000_000, primary.count + fallback.count <= 8000 else { throw EvidenceError.oversized }
@@ -146,23 +156,24 @@ enum CodexEvidence {
             guard byteCount <= 1_000_000, events.count <= 4000 else { throw EvidenceError.oversized }
         }
         guard status == SQLITE_DONE else { throw EvidenceError.invalid }
-        return try batches(events)
+        return try batches(events, version: job.version)
     }
 
-    static func batches(_ events: Set<Evidence>) throws -> [[Evidence]] {
+    static func batches(_ events: Set<Evidence>, version: Int? = nil) throws -> [[Evidence]] {
         // Keep a request and its visible replies together within the upload budget.
         let ordered = events.sorted { ($0.thread, $0.at) < ($1.thread, $1.at) }
         var batches: [[Evidence]] = [[]]
-        var size = 0
+        var size = 0, userTurns = 0
         var turn: [Evidence] = []
         func flush() throws {
             guard turn.first?.role == "user" else { turn = []; return }
             let bytes = try JSONEncoder().encode(turn).count
             guard bytes < 90000 else { throw EvidenceError.oversized }
-            if size + bytes > 90000 || batches.last!.count + turn.count > 200 {
-                batches.append([]); size = 0
+            if size + bytes > 90000 || batches.last!.count + turn.count > 200 || (version == 2 && userTurns >= 15) {
+                batches.append([]); size = 0; userTurns = 0
             }
             batches[batches.count-1] += turn
+            userTurns += 1
             size += bytes
             turn = []
         }

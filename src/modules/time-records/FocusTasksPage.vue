@@ -45,12 +45,13 @@ const {
 const dialog = useDialog();
 const message = useMessage();
 const draft = ref('');
+const note = ref('');
 const input = ref<HTMLInputElement>();
 const card = ref<HTMLElement>();
 const expanded = ref(new Set<string>());
 const error = ref('');
 const saving = ref(false);
-const renameDraft = ref<{ id: string; title: string; addingChild?: boolean }>();
+const renameDraft = ref<{ id: string; title: string; note: string; addingChild?: boolean }>();
 const renameOpen = ref(false);
 const renameError = ref('');
 const renameInput = ref<InputInst>();
@@ -143,7 +144,8 @@ async function add() {
   saving.value = true;
   error.value = '';
   try {
-    await addTask(draft.value);
+    await addTask(draft.value, undefined, note.value.trim() || undefined);
+    note.value = '';
     draft.value = '';
   } catch {
     error.value = '任务添加失败，请重试。';
@@ -186,7 +188,12 @@ function restoreDialogFocus() {
 function editTask(task: FocusTask, trigger: HTMLButtonElement, addingChild = false) {
   if (renameDraft.value || confirmation || roundTaskIds.value.has(task.id)) return;
   returnFocus = trigger;
-  renameDraft.value = { id: task.id, title: addingChild ? '' : task.title, addingChild };
+  renameDraft.value = {
+    id: task.id,
+    title: addingChild ? '' : task.title,
+    note: addingChild ? '' : (task.attributionNote ?? ''),
+    addingChild,
+  };
   renameError.value = '';
   renameOpen.value = true;
 }
@@ -201,12 +208,12 @@ async function saveName() {
   saving.value = true;
   try {
     if (task.addingChild) {
-      if ((await addTask(task.title, task.id)) === false) {
+      if ((await addTask(task.title, task.id, task.note.trim() || undefined)) === false) {
         renameError.value = '父任务已不存在。';
         return;
       }
       expanded.value.add(task.id);
-    } else if (!(await renameTask(task.id, task.title))) {
+    } else if (!(await renameTask(task.id, task.title, task.note.trim()))) {
       message.info('这项任务已不存在。');
     }
     renameOpen.value = false;
@@ -298,6 +305,17 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
         </NButton>
       </form>
 
+      <details class="task-note">
+        <summary>AI 归因说明（选填）</summary>
+        <NInput
+          v-model:value="note"
+          type="textarea"
+          :rows="2"
+          :disabled="saving"
+          :maxlength="300"
+          placeholder="例如，为面试复习项目技术细节也属于简历准备"
+        />
+      </details>
       <p v-if="error" class="task-message task-error" role="alert">{{ error }}</p>
       <div v-if="recordsReadFailed" class="task-read-error">
         <p class="task-message" role="status">暂时无法读取专注时长。</p>
@@ -379,6 +397,16 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
         :status="renameError ? 'error' : undefined"
         @update:value="renameError = ''"
       />
+      <label for="focus-note">AI 归因说明（选填）</label>
+      <NInput
+        v-model:value="renameDraft.note"
+        type="textarea"
+        :rows="3"
+        :input-props="{ id: 'focus-note' }"
+        :disabled="saving"
+        :maxlength="300"
+        placeholder="分析时会提供给已授权的模型，请勿填写敏感信息"
+      />
       <p v-if="renameError" class="task-message task-error" role="alert">{{ renameError }}</p>
       <div class="task-rename-actions">
         <NButton :disabled="saving" @click="renameOpen = false">取消</NButton>
@@ -391,6 +419,16 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
 </template>
 
 <style scoped>
+.task-note {
+  max-width: 500px;
+  margin: -6px 0 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.task-note summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
 .task-card {
   min-width: 0;
   max-width: 860px;

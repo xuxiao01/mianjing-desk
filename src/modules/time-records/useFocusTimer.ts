@@ -387,7 +387,13 @@ async function retrySave() {
         ...(record.allocations?.[0]?.parentTask
           ? { taskShares: record.allocations.map(({ id, percent }) => ({ id, percent })) }
           : { shares: record.allocations?.map(({ percent }) => percent) }),
-        ...(additions?.length && { additionalTaskIds: additions }),
+        ...(additions?.length && {
+          additionalTaskIds: additions,
+          crossGroup: allocationDraft.value?.crossGroup,
+        }),
+        ...(allocationDraft.value?.corrections?.length && {
+          corrections: allocationDraft.value.corrections,
+        }),
       });
       if (!completed && identity.value === account) {
         if (session.value.pending?.id !== record.id) {
@@ -483,6 +489,7 @@ function addReviewTask(task: FocusTask) {
       ],
     },
     allocationDraft: {
+      ...draft,
       open: true,
       fixedTaskIds: draft?.fixedTaskIds ?? [],
       addedTaskIds: [...(draft?.addedTaskIds ?? []), task.id],
@@ -505,17 +512,32 @@ function removeReviewTask(id: string) {
     const rest = { ...pending };
     delete rest.allocations;
     updateSession({
-      pending: { ...rest, task: { id, title } },
+      pending: {
+        ...rest,
+        task: { id, title },
+        ...(draft.crossGroup &&
+          remaining[0].parentTask?.id !== id && { parentTask: remaining[0].parentTask }),
+      },
       allocationDraft: undefined,
       durationDraft: durationDraft.value && { ...durationDraft.value, open: true },
     });
     return;
   }
+  const revert =
+    draft.crossGroup && draft.addedTaskIds.length === 1 && session.value.selectionMode !== 'multi';
   updateSession({
-    pending: { ...pending, allocations: remaining },
+    pending: revert
+      ? {
+          ...pending,
+          parentTask: remaining[0].parentTask,
+          allocations: remaining.map(({ id, title, percent }) => ({ id, title, percent })),
+        }
+      : { ...pending, allocations: remaining },
     allocationDraft: {
       ...draft,
       fixedTaskIds: draft.fixedTaskIds.filter((key) => key !== id),
+      crossGroup: revert ? undefined : draft.crossGroup,
+      corrections: draft.corrections?.filter((c) => c.taskId !== id),
       addedTaskIds: draft.addedTaskIds.filter((key) => key !== id),
     },
   });
@@ -887,6 +909,10 @@ export function useFocusTimer() {
     reviewRange,
     setRange,
     applyShares,
+    replaceReview: (pending: FocusRecord, allocationDraft: FocusSession['allocationDraft']) => {
+      if (reviewLocked.value || session.value.pending?.id !== pending.id) return;
+      updateSession({ pending, allocationDraft });
+    },
     revision: () => accountSnapshot?.revision,
     reviewDuration,
     reviewLocked,

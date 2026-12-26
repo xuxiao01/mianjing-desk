@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FocusMappings from './FocusMappings.vue';
 import MacWorkspace from './MacWorkspace.vue';
 import { HardDrive } from 'lucide-vue-next';
 import AiSettings from './AiSettings.vue';
@@ -77,7 +78,13 @@ function revoke(id: string) {
 
 <template>
   <div>
-    <PageHeading title="设置" /><AiSettings v-if="canEdit" :key="identity?.user?.id" />
+    <PageHeading title="设置" />
+    <FocusMappings
+      v-if="canEdit && identity?.user?.id"
+      :key="'mapping-' + identity.user.id"
+      :owner="identity.user.id"
+    />
+    <AiSettings v-if="canEdit" :key="identity?.user?.id" />
     <section v-if="canEdit" class="menu-bar-card device-card" aria-labelledby="devices-title">
       <h2 id="devices-title"><HardDrive :size="19" />本机工作空间</h2>
       <p v-if="isError">暂时无法读取设备。 <NButton text @click="refetch()">重试</NButton></p>

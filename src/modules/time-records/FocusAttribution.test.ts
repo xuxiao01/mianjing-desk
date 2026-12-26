@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils';
 import { NMessageProvider } from 'naive-ui';
 import { h, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
+import { readSources } from './focusMappings';
 import FocusAttribution from './FocusAttribution.vue';
 import { request } from '@/shared/api/http';
 import type { useFocusTimer } from './useFocusTimer';
@@ -9,11 +10,11 @@ import type { useFocusTimer } from './useFocusTimer';
 vi.mock('@/shared/api/http', () => ({ request: vi.fn() }));
 vi.mock('@/modules/auth/session', () => ({ identity: { value: { user: { id: 1 } } } }));
 
-function page() {
+function page(analysis?: Record<string, unknown>) {
   const reviewRecord = ref({
     id: 'round',
     elapsedMs: 10764340,
-    allocations: ['a', 'b', 'c', 'd'].map((id) => ({ id, percent: 25 })),
+    allocations: ['a', 'b', 'c', 'd'].map((id) => ({ id, title: id, percent: 25 })),
   });
   const applyShares = vi.fn((values: number[]) => {
     reviewRecord.value.allocations.forEach((r, i) => {
@@ -22,6 +23,7 @@ function page() {
   });
   const timer = {
     reviewRecord,
+    session: ref({ pending: analysis ? reviewRecord.value : null }),
     reviewRange: ref({ fromMs: 1000, toMs: 10765340 }),
     reviewOpen: ref(true),
     allocationDraft: ref({ fixedTaskIds: [] }),
@@ -46,6 +48,7 @@ function page() {
       return { jobId: 'test' };
     }
     if (options?.method === 'DELETE') return null;
+    if (analysis) return { status: 'done', result: { draftVersion, ...analysis } };
     if (!weights) return { status: 'model_timeout', result: null };
     const [a, b, c, d] = weights;
     return { status: 'done', result: { draftVersion, projects: [{ weights: { a, b, c, d } }] } };
@@ -86,4 +89,97 @@ describe('AI 归因反馈', () => {
     expect(wrapper.text()).toContain('AI 建议与当前比例一致');
     wrapper.unmount();
   });
+});
+
+it('多个目录合并时说明来源，按任务展示估算与连续阅读，不自动套用', async () => {
+  const segment = {
+    thread: '12345678',
+    task: 'b',
+    ms: 60000,
+    at: 1,
+    end: 2,
+    kind: 'discuss',
+    count: 1,
+  };
+  const { wrapper, analyze, applyShares } = page({
+    auto: false,
+    ambiguous: true,
+    unverified: true,
+    used: ['test'],
+    total: 600000,
+    direct: 120000,
+    inferred: 60000,
+    shared: 420000,
+    unmatched: 0,
+    interactions: 3,
+    segments: [
+      { ...segment, label: '目录甲', instructions: 1 },
+      { ...segment, label: '目录乙', recovered: 1 },
+      { ...segment, task: 'a', label: '复习', kind: 'learn', studyMs: 40000 },
+    ],
+  });
+  await analyze();
+  expect(wrapper.text()).toContain('目录甲、目录乙 都计入了「b」');
+  expect(wrapper.text()).toContain('已匹配 3 分钟 / 10 分钟');
+  expect(wrapper.text()).toContain('b 67%');
+  expect(applyShares).not.toHaveBeenCalled();
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === '查看分析依据')!
+    .trigger('click');
+  expect(wrapper.text()).toContain('含连续阅读推算 1 分钟');
+  expect(wrapper.text()).toContain('同一会话补回 1 条');
+  expect(wrapper.text()).toContain('1 次短指令或确认');
+  wrapper.unmount();
+});
+
+it('按会话一次保存、只改同用途的片段，取消记忆后仅调整本段', async () => {
+  const thread = 'a'.repeat(64),
+    project = 'b'.repeat(64),
+    receipt = 'c'.repeat(64);
+  const segment = {
+    thread,
+    project,
+    receipt,
+    label: '工作目录',
+    task: 'b',
+    ms: 60000,
+    at: 10,
+    end: 20,
+    kind: 'discuss',
+    count: 1,
+  };
+  const { wrapper, analyze } = page({
+    auto: false,
+    used: ['test'],
+    total: 180000,
+    direct: 180000,
+    inferred: 0,
+    unmatched: 0,
+    interactions: 3,
+    segments: [segment, { ...segment, at: 30, end: 40 }, { ...segment, task: 'd' }],
+  });
+  await analyze();
+  expect(readSources(1)).toEqual([
+    { thread, projectRef: project, receipt, roundId: 'round', at: 30, label: '工作目录' },
+  ]);
+  expect(readSources(2)).toEqual([]);
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === '查看分析依据')!
+    .trigger('click');
+  const selects = wrapper.findAll<HTMLSelectElement>('select[aria-label="纠正本段任务"]');
+  vi.mocked(request).mockClear();
+  await selects[0].setValue('a');
+  await vi.waitFor(() => expect(selects.map((s) => s.element.value)).toEqual(['a', 'a', 'd']));
+  expect(request).toHaveBeenCalledWith('/mianjing/focus-project-links/threads/' + thread, {
+    method: 'PUT',
+    body: JSON.stringify({ taskId: 'a', roundId: 'round', receipt }),
+  });
+  await wrapper.get('input[type=checkbox]').setValue(false);
+  await selects[0].setValue('c');
+  expect(selects.map((s) => s.element.value)).toEqual(['c', 'a', 'd']);
+  expect(request).toHaveBeenCalledTimes(1);
+  wrapper.unmount();
+  localStorage.clear();
 });

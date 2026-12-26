@@ -128,6 +128,15 @@ function readAllocationDraft(value: unknown, pending: FocusRecord): FocusAllocat
   return {
     open: draft?.open !== false,
     ...(validAdditions && { addedTaskIds: ids }),
+    ...(validAdditions && draft?.crossGroup === true && { crossGroup: true as const }),
+    ...(Array.isArray(draft?.corrections) && {
+      corrections: draft.corrections.filter(
+        (c) =>
+          c &&
+          rows.some((t) => t.id === c.taskId) &&
+          [c.thread, c.receipt].every((v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)),
+      ),
+    }),
     fixedTaskIds: taskIds(draft?.fixedTaskIds).filter((id) =>
       pending.allocations?.some((task) => task.id === id),
     ),
@@ -228,7 +237,14 @@ export function restoreAccountReview(
       ? (readDurationDraft(saved.durationDraft, !!rows, pending.elapsedMs) ?? session.durationDraft)
       : undefined;
     if (rows === undefined) return { ...session, durationDraft };
-    const record = { ...pending, task: undefined, allocations: rows };
+    const crossGroup =
+      (saved.allocationDraft as FocusAllocationDraft | undefined)?.crossGroup === true;
+    const record = {
+      ...pending,
+      ...(crossGroup && { parentTask: undefined }),
+      task: undefined,
+      allocations: rows,
+    };
     if (!isFocusRecord(record) || !record.allocations) return session;
     const draft = readAllocationDraft(saved.allocationDraft, record);
     const original = pending.allocations ?? (pending.task ? [pending.task] : []);

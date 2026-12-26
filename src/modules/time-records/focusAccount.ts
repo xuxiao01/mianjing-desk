@@ -34,6 +34,8 @@ export type FocusAction =
       shares?: number[];
       taskShares?: { id: string; percent: number }[];
       additionalTaskIds?: string[];
+      crossGroup?: true;
+      corrections?: import('./focusModel').FocusAllocationDraft['corrections'];
     };
 
 export interface FocusDevice {

@@ -445,7 +445,10 @@ function handleDurationKey(event: KeyboardEvent) {
   >
     <div
       class="allocation-modal"
-      :class="{ 'single-record-modal': !allocationDraft }"
+      :class="{
+        'single-record-modal': !allocationDraft,
+        'single-ai': timer.cloud.value && session.pending?.task?.id,
+      }"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="headingId"
@@ -471,7 +474,7 @@ function handleDurationKey(event: KeyboardEvent) {
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div class="allocation-body">
           <FocusAttribution
-            v-if="timer.cloud.value && allocationDraft"
+            v-if="timer.cloud.value && (allocationDraft || session.pending.task?.id)"
             ref="ai"
             :timer="timer"
             @busy="analyzing = $event"
@@ -735,7 +738,7 @@ function handleDurationKey(event: KeyboardEvent) {
         </div>
         <div
           class="allocation-buttons allocation-actions"
-          :class="{ 'with-ai': timer.cloud.value && allocationDraft }"
+          :class="{ 'with-ai': timer.cloud.value && (allocationDraft || session.pending.task?.id) }"
         >
           <button
             v-if="candidates.length"
@@ -754,8 +757,13 @@ function handleDurationKey(event: KeyboardEvent) {
           <div class="allocation-buttons action-secondary">
             <NButton quaternary :disabled="saving" @click="updateReviewOpen(false)"> 稍后 </NButton>
             <NButton
-              v-if="timer.cloud.value && allocationDraft"
-              :disabled="!analyzing && (!canAdjustShares || !reviewRecord)"
+              v-if="timer.cloud.value && (allocationDraft || session.pending.task?.id)"
+              :disabled="
+                !analyzing &&
+                (reviewLocked ||
+                  !reviewRecord ||
+                  (allocationDraft && !canAdjustShares && !remainingShare))
+              "
               @click="ai?.analyze()"
               ><template #icon><Sparkles :size="16" /></template
               >{{ analyzing ? '取消分析' : 'AI 归因分析' }}</NButton
@@ -801,6 +809,9 @@ function handleDurationKey(event: KeyboardEvent) {
 }
 .single-record-modal {
   width: min(400px, calc(100vw - 32px));
+}
+.single-record-modal.single-ai {
+  width: min(490px, calc(100vw - 32px));
 }
 .allocation-header {
   display: flex;

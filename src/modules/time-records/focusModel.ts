@@ -34,6 +34,8 @@ export interface FocusAllocationDraft {
   open: boolean;
   fixedTaskIds: string[];
   addedTaskIds?: string[];
+  crossGroup?: true;
+  corrections?: { thread: string; taskId: string; receipt: string }[];
 }
 
 export interface FocusDurationDraft {

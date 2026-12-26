@@ -44,6 +44,13 @@ struct CodexEvidenceTests {
         #expect(events.map(\.text) == ["study","answer","resume"])
         #expect(events.first?.project.count == 64)
 
+        try #require(sqlite3_exec(db, "ALTER TABLE threads ADD COLUMN name TEXT; UPDATE threads SET name='复习 study@example.com'", nil,nil,nil) == SQLITE_OK)
+        var revised = job
+        revised.version = 2
+        let titled = try await CodexEvidence.read(revised, home:root).flatMap { $0 }
+        #expect(titled.first?.threadTitle == "复习  [已过滤]")
+        #expect(titled[1].threadTitle == nil)
+        #expect(try await CodexEvidence.read(job,home:root).first?.first?.threadTitle == nil)
         var responses: [String] = []
         for (seconds,role,text) in [(0,"user","<environment_context>\nhidden"), (1,"user","question"),
               (2,"developer","internal"), (3,"assistant","answer"), (185,"user","paused")] {

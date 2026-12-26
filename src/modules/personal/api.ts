@@ -73,10 +73,12 @@ export const personalApi = {
     send<PersonalProblemType>('/notebook-types/' + key(id), 'PATCH', { name }),
   deleteType: (id: string) => send<null>('/notebook-types/' + key(id), 'DELETE'),
   tasks: (signal?: AbortSignal) => get<FocusTask[]>('/focus-tasks', signal),
-  addTask: (title: string, parentId?: string) =>
-    send<FocusTask>('/focus-tasks', 'POST', { title, parentId }),
-  updateTask: (id: string, input: { title: string } | { completed: boolean }) =>
-    send<FocusTask>('/focus-tasks/' + key(id), 'PATCH', input),
+  addTask: (title: string, parentId?: string, attributionNote?: string) =>
+    send<FocusTask>('/focus-tasks', 'POST', { title, parentId, attributionNote }),
+  updateTask: (
+    id: string,
+    input: { title: string; attributionNote?: string } | { completed: boolean },
+  ) => send<FocusTask>('/focus-tasks/' + key(id), 'PATCH', input),
   deleteTask: (id: string) => send<null>('/focus-tasks/' + key(id), 'DELETE'),
   records: (signal?: AbortSignal) => get<FocusRecord[]>('/focus-records', signal),
   saveRecord: (id: string, input: FocusRecordInput) =>

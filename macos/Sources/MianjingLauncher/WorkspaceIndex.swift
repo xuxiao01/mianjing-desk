@@ -68,6 +68,7 @@ private struct SessionFile {
     let id: String
     let url: URL
     let cwd: URL
+    let title: String?
 }
 
 private struct FileStamp: Equatable {
@@ -137,10 +138,14 @@ final class WorkspaceIndex {
         try db.run("SELECT path,canonical FROM projects") { self.projects[$0[0]] = $0[1] }
     }
 
-    private func sessions(_ since: Int64, _ until: Int64) throws -> [SessionFile] {
+    private func sessions(_ since: Int64, _ until: Int64, named: Bool = false) throws -> [SessionFile] {
         let catalog = try LocalDatabase(home.appendingPathComponent("state_5.sqlite"), readOnly: true)
         var files: [SessionFile] = []
-        try catalog.run("SELECT id,cwd,rollout_path FROM threads WHERE updated_at >= ? AND created_at <= ?",
+        var column = "NULL"
+        if named {
+            try catalog.run("PRAGMA table_info(threads)") { if $0[1] == "name" { column = "name" } }
+        }
+        try catalog.run("SELECT id,cwd,rollout_path," + column + " FROM threads WHERE updated_at >= ? AND created_at <= ?",
                         [String(since / 1000 - 1), String(until / 1000 + 1)]) { row in
             guard !row[0].isEmpty, row[1].hasPrefix("/"), row[2].hasPrefix("/") else { return }
             let url = URL(fileURLWithPath: row[2]).standardizedFileURL.resolvingSymlinksInPath()
@@ -149,7 +154,7 @@ final class WorkspaceIndex {
             }), url.pathExtension == "jsonl", url.lastPathComponent.hasPrefix("rollout-"),
                 FileManager.default.fileExists(atPath: url.path) else { return }
             files.append(SessionFile(id: CodexEvidence.hash(row[0]), url: url,
-                                     cwd: URL(fileURLWithPath: row[1]).resolvingSymlinksInPath()))
+                                     cwd: URL(fileURLWithPath: row[1]).resolvingSymlinksInPath(), title: try CodexEvidence.title(row[3])))
         }
         return files
     }
@@ -317,7 +322,7 @@ final class WorkspaceIndex {
         try job.validate()
         var events = Set<Evidence>()
         var total = 0
-        for session in try sessions(job.fromMs, job.toMs) {
+        for session in try sessions(job.fromMs, job.toMs, named: job.version == 2) {
             try Task.checkCancellation()
             let file = try open(session)
             defer { try? file.close() }
@@ -341,7 +346,7 @@ final class WorkspaceIndex {
                 let text = try CodexEvidence.redact(message)
                 guard !text.isEmpty else { return }
                 guard text.utf8.count < 30000 else { throw EvidenceError.oversized }
-                let event = Evidence(at: at, thread: session.id, project: project, label: label, role: role, text: text)
+                let event = Evidence(at: at, thread: session.id, project: project, label: label, role: role, text: text, threadTitle: role == "user" ? session.title : nil)
                 if type == "event_msg" { primary.insert(event) } else { fallback.insert(event) }
                 bytes += text.utf8.count
                 guard bytes <= 2_000_000, primary.count + fallback.count <= 8000 else { throw EvidenceError.oversized }
@@ -352,6 +357,6 @@ final class WorkspaceIndex {
             for e in selected where events.insert(e).inserted { total += e.text.utf8.count }
             guard total <= 1_000_000, events.count <= 4000 else { throw EvidenceError.oversized }
         }
-        return try CodexEvidence.batches(events)
+        return try CodexEvidence.batches(events, version: job.version)
     }
 }

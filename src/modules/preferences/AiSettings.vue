@@ -399,7 +399,7 @@ function move(id: string, to: number) {
           </p>
         </div>
         <NCheckbox v-model:checked="form.approved"
-          >允许 X² 将本轮过滤后的 Codex 对话发送至
+          >允许 X² 将过滤后的本轮 Codex 对话、会话名称及候选任务名称和归因说明发送至
           {{ form.baseUrl }}（含中转方），包括备用切换。过滤可能遗漏敏感信息。</NCheckbox
         >
         <header>

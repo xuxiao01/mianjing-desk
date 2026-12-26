@@ -176,7 +176,7 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
             } else {
                 let alert = NSAlert()
                 alert.messageText = "允许 X² 读取本机 Codex 对话用于专注归因？"
-                alert.informativeText = "同一账号在网页点击分析时，将读取本轮时段内此 Mac 用户的 Codex 对话。过滤后通过 X² 发送给设置中授权的模型及备用服务。过滤可能遗漏敏感内容。可随时撤销，已发送的内容无法收回。"
+                alert.informativeText = "同一账号在网页点击分析时，将读取本轮时段内此 Mac 用户的 Codex 对话和会话名称。过滤后通过 X² 发送给设置中授权的模型及备用服务。过滤可能遗漏敏感内容。可随时撤销，已发送的内容无法收回。"
                 alert.addButton(withTitle: "允许归因")
                 alert.addButton(withTitle: "取消")
                 guard alert.runModal() == .alertFirstButtonReturn else { return }

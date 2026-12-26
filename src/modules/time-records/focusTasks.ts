@@ -11,6 +11,7 @@ export const focusTaskPrefix = 'mianjing.focus-task.v1.';
 export const focusTaskTitleLimit = 100;
 
 export interface FocusTask extends FocusTaskSnapshot {
+  attributionNote?: string;
   parentId?: string | null;
   createdAt: number;
   completedAt: number | null;
@@ -128,7 +129,7 @@ export function useFocusTasks() {
     return true;
   }
 
-  function addLocal(name: string, parentId?: string) {
+  function addLocal(name: string, parentId?: string, attributionNote?: string) {
     if (parentId) {
       const parent = readTask(parentId);
       if (!parent || parent.parentId) throw new Error('父任务不可用');
@@ -137,6 +138,7 @@ export function useFocusTasks() {
     const task: FocusTask = {
       id: crypto.randomUUID(),
       title: taskTitle(name),
+      attributionNote,
       createdAt: Date.now(),
       completedAt: null,
       ...(parentId && { parentId }),
@@ -145,14 +147,17 @@ export function useFocusTasks() {
     localTasks.value = [task, ...localTasks.value];
   }
 
-  function renameLocal(id: string, name: string) {
+  function renameLocal(id: string, name: string, attributionNote?: string) {
     const stored = readTask(id);
     if (!stored) {
       reloadLocal();
       return false;
     }
     const title = taskTitle(name);
-    const updated = title === stored.title ? stored : { ...stored, title };
+    const updated =
+      title === stored.title && attributionNote === stored.attributionNote
+        ? stored
+        : { ...stored, title, attributionNote: attributionNote || undefined };
     if (updated !== stored) writeTask(updated);
     localTasks.value = localTasks.value.map((task) => (task.id === id ? updated : task));
     return true;
@@ -212,15 +217,15 @@ export function useFocusTasks() {
     loading,
     readFailed,
     reloadTasks,
-    addTask: (name: string, parentId?: string) =>
+    addTask: (name: string, parentId?: string, attributionNote?: string) =>
       change(
-        () => addLocal(name, parentId),
-        () => personalApi.addTask(taskTitle(name), parentId),
+        () => addLocal(name, parentId, attributionNote),
+        () => personalApi.addTask(taskTitle(name), parentId, attributionNote),
       ),
-    renameTask: (id: string, name: string) =>
+    renameTask: (id: string, name: string, attributionNote?: string) =>
       change(
-        () => renameLocal(id, name),
-        () => personalApi.updateTask(id, { title: taskTitle(name) }),
+        () => renameLocal(id, name, attributionNote),
+        () => personalApi.updateTask(id, { title: taskTitle(name), attributionNote }),
       ),
     removeTask: (id: string) =>
       change(
