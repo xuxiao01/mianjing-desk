@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue';
 import { NPopover } from 'naive-ui';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-vue-next';
-defineProps<{ name: string; disabled?: boolean }>();
+defineProps<{ name: string; disabled?: boolean; editLabel?: string }>();
 const emit = defineEmits<{ edit: [trigger: HTMLElement]; remove: [trigger: HTMLElement] }>();
 const open = ref(false);
 const trigger = ref<HTMLButtonElement>();
@@ -69,7 +69,7 @@ function key(event: KeyboardEvent) {
     </template>
     <div ref="menu" class="notebook-menu" role="menu" :aria-label="name + '的操作'" @keydown="key">
       <button type="button" role="menuitem" :disabled="disabled" @click="select('edit')">
-        <Pencil :size="15" aria-hidden="true" />编辑
+        <Pencil :size="15" aria-hidden="true" />{{ editLabel ?? '编辑' }}
       </button>
       <button
         type="button"

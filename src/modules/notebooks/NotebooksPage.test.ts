@@ -584,19 +584,24 @@ describe('题本内的力扣链接及本地类型', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('数组'));
     expect(created).toHaveBeenCalledTimes(1);
     const id = cloudTypes[0]!.id;
-    await click('改名：数组');
+    const originalDot = wrapper.get('.type-dot').attributes('style');
+    await click('数组的更多操作');
+    await click('改名');
     await problemTypeName('双指针');
     await click('保存');
     await vi.waitFor(() => expect(wrapper.text()).toContain('双指针'));
     expect(renamed).toHaveBeenCalledWith(id, '双指针');
+    expect(wrapper.get('.type-dot').attributes('style')).toBe(originalDot);
     expect(repo.read().problemTypes).toEqual([localType]);
 
-    await click('删除：双指针');
+    await click('双指针的更多操作');
+    await click('删除');
     expect(document.body.textContent).toContain('将从 2 道题目中移除此标签');
     await click('取消');
     expect(removed).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.querySelector('.n-dialog')).toBeNull());
-    await click('删除：双指针');
+    await click('双指针的更多操作');
+    await click('删除');
     await click('删除');
     await vi.waitFor(() => expect(wrapper.text()).toContain('暂无题目类型'));
 

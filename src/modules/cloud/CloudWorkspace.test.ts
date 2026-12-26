@@ -5,11 +5,13 @@ import { createRouter, createMemoryHistory, RouterView, type Router } from 'vue-
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { NDialogProvider, NMessageProvider } from 'naive-ui';
 import QuestionsPage from './QuestionsPage.vue';
+import SettingsPage from './SettingsPage.vue';
+import { personalApi } from '@/modules/personal/api';
 import { cloud } from './api';
 import SessionActions from '@/modules/auth/SessionActions.vue';
 import { identity } from '@/modules/auth/session';
 import { companyCatalogKey } from '@/shared/composables/useCompanyCatalog';
-import type { Question, Occurrence, ListResult } from './types';
+import type { Company, Question, Occurrence, ListResult } from './types';
 import type { CompanyCatalog } from '@/shared/types/domain';
 import {
   FILTER_PREFERENCES_KEY,
@@ -144,6 +146,7 @@ beforeEach(async () => {
   router = createRouter({
     history: createMemoryHistory('/mianjing/'),
     routes: [
+      { path: '/settings', component: SettingsPage },
       { path: '/questions/:id?', component: QuestionsPage },
       { path: '/reading/:id?', component: QuestionsPage, meta: { immersive: true } },
       { path: '/login', component: { render: () => null } },
@@ -172,6 +175,88 @@ afterEach(() => {
   identity.value = null;
   vi.unstubAllGlobals();
 });
+describe('数据管理双栏', () => {
+  beforeEach(() => {
+    vi.spyOn(personalApi, 'types').mockResolvedValue([
+      { id: 'sort', name: '排序', problemCount: 2 },
+    ]);
+  });
+  afterEach(() => {
+    vi.mocked(personalApi.types).mockRestore();
+  });
+
+  function catalogOfSize(size: number): Company[] {
+    return Array.from({ length: size }, (_, index) => ({
+      ...company,
+      id: crypto.randomUUID(),
+      name: '公司' + (index + 1),
+      sortOrder: index,
+    }));
+  }
+  it.each([0, 8, 9, 20])('展示 %i 家公司时按实际总数决定是否可展开', async (size) => {
+    vi.mocked(cloud.catalog).mockResolvedValue({ items: catalogOfSize(size) });
+    await router.push('/settings');
+    await vi.waitFor(() =>
+      expect(wrapper.findAll('.panel-count').map((node) => node.text())).toEqual([
+        String(size),
+        '1',
+      ]),
+    );
+    expect(wrapper.findAll('.company-card')).toHaveLength(Math.min(size, 8));
+    expect(wrapper.find('.expand-companies').exists()).toBe(size > 8);
+    if (!size) expect(wrapper.text()).toContain('暂无公司标签');
+    if (size > 8) {
+      await click('展开全部');
+      expect(wrapper.findAll('.company-card')).toHaveLength(size);
+      expect(wrapper.get('.expand-companies').attributes('aria-expanded')).toBe('true');
+      await click('收起');
+      expect(wrapper.findAll('.company-card')).toHaveLength(8);
+      expect(wrapper.get('.panel-count').text()).toBe(String(size));
+    }
+  });
+  it('停用公司仍可查题，跳转时只保留公司条件且从第一页开始', async () => {
+    vi.mocked(cloud.catalog).mockResolvedValue({ items: [{ ...company, enabled: false }] });
+    await router.push('/settings');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('已停用'));
+    expect(wrapper.get('.overview').text()).toContain('1 道题目');
+    expect(wrapper.get('.company-card').attributes('href')).toBe(
+      '/mianjing/questions?company=' + company.id,
+    );
+    await wrapper.get('.company-card').trigger('click');
+    await settle();
+    expect(router.currentRoute.value.query).toEqual({ company: company.id });
+    expect(cloud.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ company: company.id, page: 1, search: '' }),
+      expect.anything(),
+    );
+    expect(readFilterPreferences()?.company).toBe(company.id);
+  });
+  it('管理标签保存排序后刷新前八家', async () => {
+    let items = catalogOfSize(9);
+    vi.mocked(cloud.catalog).mockImplementation(async () => ({ items }));
+    vi.mocked(cloud.saveCatalog).mockImplementationOnce(async (input) => {
+      items = input.items;
+      return input;
+    });
+    await router.push('/settings');
+    await vi.waitFor(() => expect(wrapper.findAll('.company-card')).toHaveLength(8));
+    await click('管理标签');
+    await click('上移公司9');
+    await click('保存配置');
+    await vi.waitFor(() => expect(wrapper.findAll('.company-name').at(-1)?.text()).toBe('公司9'));
+    expect(cloud.saveCatalog).toHaveBeenCalledOnce();
+  });
+  it('公司目录失败不影响题型，重试后再显示实际数量', async () => {
+    vi.mocked(cloud.catalog).mockRejectedValueOnce(new Error('目录暂不可用'));
+    await router.push('/settings');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('目录暂不可用'));
+    expect(wrapper.get('.type-name').text()).toBe('排序');
+    expect(wrapper.get('.management-panel').find('.panel-count').exists()).toBe(false);
+    await click('重试');
+    await vi.waitFor(() => expect(wrapper.get('.company-name').text()).toBe('腾讯'));
+  });
+});
+
 describe('筛选本地记忆', () => {
   const saved = () => ({
     search: '并发',
