@@ -369,6 +369,8 @@ final class FocusCompanion {
         let grant: String?
         var indexed: Bool? = nil
         var jobId: String? = nil
+        var selective: Bool? = nil
+        var compact: Bool? = nil
     }
     private struct Receipt: Decodable { let ticket: String? }
     private struct Upload: Encodable {
@@ -377,6 +379,7 @@ final class FocusCompanion {
         let last: Bool
         let failed: Bool
         let events: [Evidence]
+        let manifest: [String]?
     }
     func changeAuthorization() {
         guard let token, !working else { return }
@@ -401,11 +404,12 @@ final class FocusCompanion {
     private func process(_ state: FocusSnapshot, token: String, grant: String) async throws {
         guard state.phase == .review, let pending = state.pending,
               let job: AnalysisRequest = try await requestOptional("focus-attributions/device/claim",
-                method: "POST", body: JSONEncoder().encode(Grant(grant: grant, indexed: workspace.enabled, jobId: state.aiJobId)), token: token),
+                method: "POST", body: JSONEncoder().encode(Grant(grant: grant, indexed: workspace.enabled, jobId: state.aiJobId, selective: true, compact: true)), token: token),
               state.revision == job.revision, pending.id == job.roundId,
               self.token == token, localGrant == grant else { return }
         var ticket = job.ticket
-        let batches: [[Evidence]]
+        var batches: [[Evidence]]
+        var manifest: [String]?
         let failed: Bool
         do {
             try Task.checkCancellation()
@@ -415,6 +419,7 @@ final class FocusCompanion {
             } else {
                 batches = try await CodexEvidence.read(job)
             }
+            (batches, manifest) = try CodexEvidence.select(batches, for: job)
             failed = false
         }
         catch { batches = [[]]; failed = true }
@@ -428,9 +433,19 @@ final class FocusCompanion {
                 guard current.aiGrant == grant, current.aiJobId == job.id, current.revision == job.revision,
                       current.pending?.id == job.roundId, self.token == token, localGrant == grant else { return }
             }
-            let data = Upload(ticket: ticket, grant: grant, last: i == batches.count-1, failed: failed, events: events)
-            let result: Receipt = try await request("focus-attributions/device/" + job.id + "/evidence",
-                method: "POST", body: JSONEncoder().encode(data), token: token)
+            let data = Upload(ticket: ticket, grant: grant, last: i == batches.count-1, failed: failed, events: events, manifest: i == 0 ? manifest : nil)
+            let endpoint = "focus-attributions/device/" + job.id + "/evidence"
+            let payload = try JSONEncoder().encode(data)
+            let result: Receipt
+            do {
+                result = try await request(endpoint, method: "POST", body: payload, token: token)
+            } catch let error as URLError where job.selective == true &&
+                [.timedOut, .networkConnectionLost].contains(error.code) {
+                try Task.checkCancellation()
+                guard self.token == token, localGrant == grant else { return }
+                // Replaying the exact ticket returns the cached acknowledgement.
+                result = try await request(endpoint, method: "POST", body: payload, token: token)
+            }
             guard let next = result.ticket else { return }
             ticket = next
         }

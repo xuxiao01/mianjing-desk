@@ -1,3 +1,4 @@
+import { analysisJob } from './focusAnalysis';
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { queryClient } from '@/app/query-client';
@@ -81,6 +82,7 @@ const channelName = 'mianjing.focus.account.v1';
 let accountGeneration = 0;
 
 function resetAccount() {
+  analysisJob.value = null;
   accountGeneration++;
   actionResult.value = undefined;
   activeRead?.abort();
@@ -98,6 +100,8 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
   anchor = { server: snapshot.serverNow, monotonic: performance.now() };
   accountStatus.value = 'ready';
   now.value = snapshot.serverNow;
+  if (!snapshot.pending) analysisJob.value = null;
+  else if (snapshot.attribution !== undefined) analysisJob.value = snapshot.attribution;
   if (previous?.revision === snapshot.revision) return;
   accountSnapshot = snapshot;
   const keepDraft = !!snapshot.pending && snapshot.pending.id === session.value.pending?.id;
@@ -439,6 +443,10 @@ function discardPending() {
   clearPending();
   saveError.value = '';
   actionResult.value = { type: 'discard' };
+}
+
+export function openAnalysisReview(roundId: string) {
+  if (session.value.pending?.id === roundId) setReviewOpen(true);
 }
 
 function setReviewOpen(open: boolean) {

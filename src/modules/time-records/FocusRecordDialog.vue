@@ -350,7 +350,6 @@ function averageRemaining() {
 async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
   if (ai.value && !ai.value.commitTime()) return;
-  ai.value?.cancel();
   commitPercent();
   resetSlider();
   editStart.value = null;
@@ -766,7 +765,7 @@ function handleDurationKey(event: KeyboardEvent) {
               "
               @click="ai?.analyze()"
               ><template #icon><Sparkles :size="16" /></template
-              >{{ analyzing ? '取消分析' : 'AI 归因分析' }}</NButton
+              >{{ analyzing ? '停止分析' : 'AI 归因分析' }}</NButton
             >
             <NButton v-if="allocationDraft" :disabled="!canAdjustShares" @click="averageRemaining">
               {{ fixedShares.size ? '均分剩余' : '平均分配' }}

@@ -92,7 +92,7 @@ private struct MessageReader {
     init() { iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds] }
     enum Line {
         case subagent
-        case message(Int64, String, String, String)
+        case message(Int64, String, String, String, String?)
     }
     func parse(_ data: Data) -> Line? {
         guard let row = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
@@ -102,7 +102,7 @@ private struct MessageReader {
         guard let (role, text) = CodexEvidence.visibleMessage(type, payload),
               let stamp = row["timestamp"] as? String,
               let date = iso.date(from: stamp) ?? plain.date(from: stamp) else { return nil }
-        return .message(Int64((date.timeIntervalSince1970 * 1000).rounded()), type, role, text)
+        return .message(Int64((date.timeIntervalSince1970 * 1000).rounded()), type, role, text, payload["phase"] as? String)
     }
 }
 
@@ -215,7 +215,7 @@ final class WorkspaceIndex {
                     case .subagent:
                         excluded = true
                         try db.run("DELETE FROM messages WHERE thread=?", [session.id])
-                    case let .message(at, type, role, _) where at >= lower:
+                    case let .message(at, type, role, _, _) where at >= lower:
                         try db.run("INSERT INTO messages VALUES(?,?,?,?,?,?)",
                                    [session.id, String(at), String(cursor), String(partial.count), role, type])
                     default: break
@@ -340,15 +340,12 @@ final class WorkspaceIndex {
                     else { throw EvidenceError.invalid }
                 try file.seek(toOffset: pos)
                 guard let data = try file.read(upToCount: length), data.count == length,
-                      case let .message(stamp, type, role, message) = self.reader.parse(data),
+                      case let .message(stamp, type, role, message, phase) = self.reader.parse(data),
                       stamp == at, role == row[3], type == row[4] else { throw EvidenceError.invalid }
-                guard message.utf8.count < 128000 else { throw EvidenceError.oversized }
-                let text = try CodexEvidence.redact(message)
-                guard !text.isEmpty else { return }
-                guard text.utf8.count < 30000 else { throw EvidenceError.oversized }
-                let event = Evidence(at: at, thread: session.id, project: project, label: label, role: role, text: text, threadTitle: role == "user" ? session.title : nil)
+                guard let event = try CodexEvidence.evidence(job, at: at, thread: session.id, project: project,
+                    label: label, role: role, message: message, title: session.title, phase: phase) else { return }
                 if type == "event_msg" { primary.insert(event) } else { fallback.insert(event) }
-                bytes += text.utf8.count
+                bytes += event.text.utf8.count
                 guard bytes <= 2_000_000, primary.count + fallback.count <= 8000 else { throw EvidenceError.oversized }
             }
             let after = try FileStamp(file, session.url)
@@ -357,6 +354,6 @@ final class WorkspaceIndex {
             for e in selected where events.insert(e).inserted { total += e.text.utf8.count }
             guard total <= 1_000_000, events.count <= 4000 else { throw EvidenceError.oversized }
         }
-        return try CodexEvidence.batches(events, version: job.version)
+        return try CodexEvidence.batches(events, version: job.version, compact: job.compact == true)
     }
 }

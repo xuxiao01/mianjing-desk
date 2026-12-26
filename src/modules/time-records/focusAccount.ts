@@ -1,7 +1,9 @@
+import type { AnalysisSummary } from './focusAnalysis';
 import { request } from '@/shared/api/http';
 import type { FocusMode, FocusRecord, FocusRound, FocusSelection } from './focusModel';
 
 export interface AccountFocusSnapshot extends FocusSelection {
+  attribution?: AnalysisSummary | null;
   revision: number;
   serverNow: number;
   statsTimeZone: 'Asia/Shanghai';

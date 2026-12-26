@@ -78,6 +78,17 @@ struct WorkspaceIndexTests {
         #expect(try index.read(job(start))[0].last?.text == "追加行")
         #expect(index.scannedBytes == data.count + 15 + extra.count)
         #expect(try index.read(job(start - 800000000))[0].first?.text == "old")
+        var compact = v2
+        compact.compact = true
+        let reply = String(repeating: "面试", count: 500)
+        let answer = try line(2, reply)
+        let json = String(decoding: answer, as: UTF8.self).replacingOccurrences(of: "user_message", with: "agent_message")
+        try (line(0, "准备简历") + Data(json.utf8)).write(to:file, options:.atomic)
+        let indexed = try index.read(compact)
+        let direct = try await CodexEvidence.read(compact, home:root)
+        #expect(indexed == direct)
+        #expect(indexed.first?.last?.text.count == 100)
+        #expect(indexed.first?.last?.replyChars == 1000)
         try line(0,"new").write(to:file,options:.atomic)
         #expect(try index.read(job(start))[0].map(\.text) == ["new"])
         let sub = Data("{\"type\":\"session_meta\",\"payload\":{\"source\":{\"subagent\":{}}}}\n".utf8)

@@ -2,6 +2,13 @@
 import { computed, ref, onBeforeUnmount, watch } from 'vue';
 import { NButton, useMessage } from 'naive-ui';
 import { Sparkles, ChevronDown, Undo2 } from 'lucide-vue-next';
+import {
+  analysisJob,
+  jobVersion,
+  terminalStatus,
+  type AnalysisSummary,
+  type AnalysisProgress,
+} from './focusAnalysis';
 import { request } from '@/shared/api/http';
 import { rememberSources, setMapping } from './focusMappings';
 import { identity } from '@/modules/auth/session';
@@ -113,6 +120,12 @@ function accept(includeMissing = false) {
     failure.value = '未锁定任务缺少线索';
     return;
   }
+  backup.value = {
+    values: rows.value.map((r) => r.percent),
+    fixed: [...(allocationDraft.value?.fixedTaskIds ?? [])],
+    pending,
+    draft: allocationDraft.value,
+  };
   unchanged.value =
     next.rows.length === rows.value.length &&
     next.rows.every((r, i) => r.percent === rows.value[i].percent);
@@ -190,11 +203,49 @@ const from = ref(''),
   to = ref('');
 const settingsUrl = import.meta.env.BASE_URL + 'preferences';
 const base = '/mianjing/focus-attributions';
-let running: { job?: string; abort: AbortController } | undefined;
+type Task = { job?: string; abort: AbortController; stop?: boolean; changed?: boolean };
+type Reply = AnalysisSummary & {
+  result: Analysis | null;
+  progress?: AnalysisProgress;
+  canRetry?: boolean;
+  fromMs?: number;
+  toMs?: number;
+  elapsedMs?: number;
+  selected?: string[];
+};
+const progress = ref<AnalysisProgress>();
+const clock = ref(Date.now());
+const timeLeft = computed(() => {
+  const seconds = Math.max(0, Math.ceil(((progress.value?.deadline ?? 0) - clock.value) / 1000));
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+});
+watch(status, (value, _, cleanup) => {
+  if (!value) return;
+  clock.value = Date.now();
+  const interval = setInterval(() => {
+    clock.value = Date.now();
+  }, 1000);
+  cleanup(() => clearInterval(interval));
+});
+const retryJob = ref<Reply>();
+const partial = ref(false);
+let running: Task | undefined;
+let viewed = '';
+let expiration: ReturnType<typeof setTimeout> | undefined;
+function clearResult() {
+  clearTimeout(expiration);
+  preview.value = false;
+  result.value = undefined;
+  retryJob.value = undefined;
+  backup.value = undefined;
+  partial.value = false;
+  progress.value = undefined;
+  details.value = false;
+  unchanged.value = false;
+}
 const fields = (t: number) => new Date(t + 8 * 3600000).toISOString().slice(0, 16);
 const display = (t: number) => fields(t).slice(5).replace('T', ' ');
 function edit() {
-  if (running) cancel();
   const range = reviewRange.value;
   if (!range) return;
   from.value = fields(range.fromMs);
@@ -224,24 +275,41 @@ function commitTime() {
   editing.value = false;
   return true;
 }
+function detach() {
+  const task = running;
+  running = undefined;
+  task?.abort.abort();
+  status.value = '';
+}
 function cancel() {
   const old = running;
-  running = undefined;
-  status.value = '';
-  old?.abort.abort();
-  if (old?.job) void request(base + '/' + old.job, { method: 'DELETE' }).catch(() => {});
+  if (!old) return;
+  old.stop = true;
+  detach();
+  if (old.job) {
+    viewed = old.job + '/*';
+    void request(base + '/' + old.job, { method: 'DELETE' }).catch(() => {
+      failure.value = '未能停止分析，请稍后查看进度';
+    });
+  }
 }
 watch(
   context,
-  () => {
+  (_, before) => {
     if (replacing) return;
-    cancel();
-    unchanged.value = false;
-    preview.value = false;
+    const prior = before ? JSON.parse(before) : [];
+    if (
+      reviewOpen.value &&
+      prior[1] &&
+      prior[0] === identity.value?.user?.id &&
+      prior[2] === reviewRecord.value?.id &&
+      running
+    )
+      cancel();
+    else detach();
+    clearResult();
+    viewed = '';
     failure.value = '';
-    result.value = undefined;
-    backup.value = undefined;
-    details.value = false;
     editing.value = false;
     setup.value = false;
     devices.value = [];
@@ -251,12 +319,7 @@ watch(
 watch(
   () => JSON.stringify(shares.value),
   () => {
-    failure.value = '';
-    unchanged.value = false;
-    if (running) {
-      cancel();
-      failure.value = '分配已变更，本次分析已取消';
-    }
+    if (running) running.changed = true;
   },
   { flush: 'sync' },
 );
@@ -266,7 +329,8 @@ watch(
   { flush: 'sync' },
 );
 onBeforeUnmount(() => {
-  cancel();
+  detach();
+  clearTimeout(expiration);
   emit('busy', false);
 });
 function apply(data: Analysis) {
@@ -297,6 +361,17 @@ function undo() {
   details.value = false;
 }
 const errors: Record<string, string> = {
+  offline: 'Mac 未接单，请检查设备是否在线',
+  index_timeout: '本机索引准备超时',
+  upload_incomplete: '上传未完成，部分对话未收到',
+  missing: '部分对话已变化或缺失，已跳过',
+  interrupted: '分析中断',
+  invalid_response: '无法解析模型返回的结果',
+  invalid_key: '模型服务拒绝了密钥',
+  rate_limit: '模型服务限流或额度不足',
+  quota: '模型服务余额不足',
+  oversized: '单组对话超出分析限制',
+  call_limit: '已达到本轮调用次数上限',
   model_timeout: '模型响应超时，请重试或切换模型',
   connection_error: '无法连接模型服务，请检查网络和服务地址',
   provider_error: '模型服务拒绝请求，请检查密钥、模型权限或额度',
@@ -311,7 +386,7 @@ async function analyze() {
   }
   if (!canAnalyze.value || !reviewRecord.value || !reviewRange.value) return;
   if (!commitTime() || !reviewRecord.value || !reviewRange.value) return;
-  const task: { job?: string; abort: AbortController } = { abort: new AbortController() };
+  const task: Task = { abort: new AbortController() };
   const signal = task.abort.signal;
   running = task;
   failure.value = '';
@@ -349,6 +424,7 @@ async function analyze() {
     const added = allocationDraft.value?.addedTaskIds;
     const body = {
       version: 2,
+      background: true,
       draftVersion,
       requestId: crypto.randomUUID(),
       roundId: reviewRecord.value.id,
@@ -366,65 +442,148 @@ async function analyze() {
       body: JSON.stringify(body),
     });
     task.job = jobId;
-    if (signal.aborted) {
-      void request(base + '/' + jobId, { method: 'DELETE' }).catch(() => {});
+    if (task.stop) {
+      await request(base + '/' + jobId, { method: 'DELETE' });
       return;
     }
-    const deadline = Date.now() + 560000;
-    while (Date.now() < deadline) {
-      const reply = await request<{ status: string; result: Analysis | null }>(base + '/' + jobId, {
-        signal,
-      });
-      if (signal.aborted) return;
-      if (reply.status === 'done') {
-        const data = reply.result;
-        if (!data || data.draftVersion !== draftVersion || !canAnalyze.value)
-          throw new Error('本轮分配状态已变化');
-        const old = {
-          values: rows.value.map((r) => r.percent),
-          fixed: [...(allocationDraft.value?.fixedTaskIds ?? [])],
-          pending: session?.value.pending ?? undefined,
-          draft: allocationDraft.value,
-        };
-        running = undefined;
-        if (data.segments) {
-          const owner = identity.value?.user?.id;
-          if (owner && reviewRecord.value)
-            rememberSources(owner, reviewRecord.value.id, data.segments);
-          result.value = data;
-          backup.value = old;
-          details.value = false;
-          remember.value = true;
-          preview.value = !data.auto;
-          if (data.auto) accept();
-        } else if (apply(data)) {
-          unchanged.value = rows.value.every((r, i) => r.percent === old.values[i]);
-          backup.value = old;
-          result.value = data;
-          details.value = false;
-        }
-        return;
-      }
-      if (errors[reply.status]) throw new Error(errors[reply.status]);
-      status.value =
-        reply.status === 'waiting'
-          ? '等待 Mac…'
-          : reply.status === 'preparing'
-            ? '正在准备本轮索引…'
-            : reply.status === 'reading'
-              ? '正在提取相关对话…'
-              : 'AI 正在分析时间分配…';
-      await new Promise((resolve) => setTimeout(resolve, 750));
-      if (signal.aborted) return;
-    }
-    throw new Error('分析超时');
+    if (signal.aborted) return;
+    clearResult();
+    await follow(task, jobId, draftVersion);
   } catch (e) {
     if (!signal.aborted) failure.value = e instanceof Error ? e.message : '分析失败';
   } finally {
-    if (running === task) cancel();
-    else if (!running) status.value = '';
+    if (running === task) detach();
   }
 }
+function matches(reply: Reply) {
+  return (
+    (!reply.roundId || reply.roundId === reviewRecord.value?.id) &&
+    (reply.fromMs === undefined ||
+      (reply.fromMs === reviewRange.value?.fromMs &&
+        reply.toMs === reviewRange.value?.toMs &&
+        reply.elapsedMs === reviewRecord.value?.elapsedMs)) &&
+    (!reply.selected ||
+      JSON.stringify(reply.selected) === JSON.stringify(rows.value.map((r) => r.id)))
+  );
+}
+async function follow(task: Task, id: string, draftVersion?: string) {
+  const signal = task.abort.signal;
+  while (!signal.aborted) {
+    let reply: Reply;
+    try {
+      reply = await request<Reply>(base + '/' + id, { signal });
+    } catch (error) {
+      if (!signal.aborted && error instanceof Error && 'status' in error && error.status === 0) {
+        status.value = '网络中断，正在恢复进度…';
+        task.changed = true;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        continue;
+      }
+      throw error;
+    }
+    if (signal.aborted || running !== task) return;
+    if (reply.jobId && terminalStatus(reply.status)) viewed = jobVersion(reply);
+    if (!matches(reply)) {
+      if (!terminalStatus(reply.status)) cancel();
+      throw new Error('本轮时段或任务已变化，请重新分析');
+    }
+    progress.value = reply.progress;
+    if (terminalStatus(reply.status)) {
+      clearResult();
+      progress.value = reply.progress;
+      retryJob.value = reply.canRetry ? reply : undefined;
+      partial.value = reply.status === 'partial';
+      if (reply.expiresAt) {
+        expiration = setTimeout(
+          () => {
+            clearResult();
+            failure.value = '分析结果已过期，请重新分析';
+          },
+          Math.max(0, reply.expiresAt - Date.now()),
+        );
+      }
+      const data = reply.result;
+      if (!data) throw new Error(errors[reply.progress?.reason ?? ''] ?? errors.failed);
+      const auto =
+        !!draftVersion &&
+        data.draftVersion === draftVersion &&
+        !task.changed &&
+        reply.status === 'done' &&
+        canAnalyze.value &&
+        !document.hidden;
+      const old = {
+        values: rows.value.map((r) => r.percent),
+        fixed: [...(allocationDraft.value?.fixedTaskIds ?? [])],
+        pending: session?.value.pending ?? undefined,
+        draft: allocationDraft.value,
+      };
+      if (data.segments) {
+        const owner = identity.value?.user?.id;
+        if (owner && reviewRecord.value)
+          rememberSources(owner, reviewRecord.value.id, data.segments);
+        result.value = data;
+        backup.value = old;
+        preview.value = true;
+        if (auto && data.auto) accept();
+      } else if (auto && apply(data)) {
+        unchanged.value = rows.value.every((r, i) => r.percent === old.values[i]);
+        backup.value = old;
+        result.value = data;
+      }
+      return;
+    }
+    if (errors[reply.status]) throw new Error(errors[reply.status]);
+    if (!['waiting', 'preparing', 'reading', 'processing'].includes(reply.status))
+      throw new Error('分析状态未知');
+    status.value =
+      reply.status === 'waiting'
+        ? '等待 Mac 接单…'
+        : reply.status === 'preparing'
+          ? '正在准备本轮索引…'
+          : reply.status === 'reading'
+            ? '正在读取并上传相关对话…'
+            : 'AI 正在分析';
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+async function resume(job: AnalysisSummary, retry = false) {
+  if (running || !reviewOpen.value || job.roundId !== reviewRecord.value?.id) return;
+  const task: Task = { job: job.jobId, abort: new AbortController() };
+  running = task;
+  failure.value = '';
+  status.value = retry ? '正在补算…' : '正在恢复分析…';
+  try {
+    if (retry) {
+      await request(base + '/' + job.jobId + '/retry', {
+        method: 'POST',
+        body: JSON.stringify({ run: job.run, requestId: crypto.randomUUID() }),
+      });
+    }
+    await follow(task, job.jobId);
+  } catch (e) {
+    if (!task.abort.signal.aborted)
+      failure.value = e instanceof Error ? e.message : '读取分析进度失败';
+  } finally {
+    if (running === task) detach();
+  }
+}
+watch(
+  [context, analysisJob],
+  () => {
+    const job = analysisJob.value;
+    if (
+      !job ||
+      replacing ||
+      running ||
+      job.expiresAt <= Date.now() ||
+      viewed === jobVersion(job) ||
+      viewed === job.jobId + '/*'
+    )
+      return;
+    void resume(job);
+  },
+  { immediate: true },
+);
 defineExpose({ analyze, cancel, commitTime });
 async function correct(p: Project, event: Event) {
   const taskId = (event.target as HTMLSelectElement).value;
@@ -492,7 +651,13 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
         <option value="">选择 Mac</option>
         <option v-for="d in devices" :key="d.id" :value="d.id">Mac · {{ d.id.slice(0, 6) }}</option>
       </select>
-      <span v-if="status" role="status">{{ status }}</span>
+      <span v-if="status" role="status"
+        >{{ status
+        }}<template v-if="progress?.total">
+          · {{ progress.completed }}/{{ progress.total }} 批
+          <template v-if="progress.deadline">· 最多剩余 {{ timeLeft }}</template></template
+        ></span
+      >
       <a v-else-if="setup" :href="settingsUrl" target="_blank" rel="noopener">查看设置 ↗</a>
       <template v-else-if="result">
         <span
@@ -504,10 +669,45 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
         <span v-if="unchanged && !preview" role="status">AI 建议与当前比例一致</span>
         <button type="button" class="accent" @click="details = !details">
           <Sparkles :size="14" /> {{ details ? '收起依据' : '查看分析依据' }}</button
-        ><button type="button" :disabled="reviewLocked || changing" @click="undo">
+        ><button v-if="!preview" type="button" :disabled="reviewLocked || changing" @click="undo">
           <Undo2 :size="14" /> 撤销
         </button></template
       >
+    </div>
+    <div v-if="status && progress?.total" class="analysis-progress">
+      <progress :value="progress.completed" :max="progress.total" aria-label="已完成分析批次" />
+      <span
+        >{{
+          progress.attempts > 1 ? '单批已重试 ' + (progress.attempts - 1) + ' 次 · ' : ''
+        }}可稍后查看，分析将在后台继续</span
+      >
+    </div>
+    <div v-if="!status && (partial || retryJob) && progress" class="evidence partial">
+      <strong
+        >{{ partial ? '部分分析完成' : '分析未完成' }} · {{ progress.completed }}/{{
+          progress.total
+        }}
+        批</strong
+      >
+      <div v-if="progress.incompleteUpload">
+        {{ progress.selective ? '部分对话未上传' : '上传未完成，剩余数量未知' }}
+      </div>
+      <div v-else-if="progress.reason === 'missing'">部分对话已变化或缺失，已跳过</div>
+      <div v-for="(range, i) in progress.ranges" :key="i">
+        {{ display(range.start) }} – {{ fields(range.end).slice(11) }} ·
+        {{ range.error === 'model_timeout' ? '模型响应超时' : (errors[range.error] ?? '未完成') }} ·
+        尝试 {{ range.attempts }} 次
+      </div>
+      <div v-if="retryJob" class="line">
+        <span
+          >{{
+            progress.selective ? '仅补传未完成片段' : '旧版 Mac 会重传本轮过滤后的对话'
+          }}，补算可能产生费用</span
+        >
+        <NButton size="small" :disabled="reviewLocked" @click="resume(retryJob, true)"
+          >仅重试失败部分</NButton
+        >
+      </div>
     </div>
     <div v-if="failure && !editing" class="line failure" role="alert">
       <span>{{ failure }}。本次未调整比例。</span>
@@ -552,7 +752,7 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
           忽略漏选并应用
         </button>
         <NButton size="small" type="primary" :disabled="reviewLocked" @click="accept(true)">{{
-          missing.length ? '加入并应用' : '应用建议'
+          missing.length ? '加入并应用' : partial ? '应用当前建议' : '应用建议'
         }}</NButton>
       </div>
       <span v-else>未锁定任务缺少线索，已保留当前分配</span>
@@ -634,6 +834,26 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
   </div>
 </template>
 <style scoped>
+.analysis-progress {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted, #666);
+}
+.analysis-progress progress {
+  width: 100%;
+  height: 7px;
+  accent-color: #178777;
+}
+.analysis .partial {
+  background: #fff7e6;
+  color: #895211;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  line-height: 1.6;
+}
+
 .proposal > span {
   flex-basis: 100%;
 }

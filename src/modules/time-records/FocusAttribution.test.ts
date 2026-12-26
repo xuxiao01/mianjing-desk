@@ -183,3 +183,65 @@ it('按会话一次保存、只改同用途的片段，取消记忆后仅调整�
   wrapper.unmount();
   localStorage.clear();
 });
+
+it('部分完成不回填，只对失败片段发起补算', async () => {
+  const { wrapper, analyze, applyShares } = page({});
+  const original = vi.mocked(request).getMockImplementation()!;
+  const analysis = {
+    auto: true,
+    segments: [{ thread: 'one', task: 'a', ms: 60000, kind: 'build', at: 1, end: 2, count: 1 }],
+    total: 60000,
+  };
+  let run = 1;
+  vi.mocked(request).mockImplementation(async (path, opts) => {
+    if (path.endsWith('/test/retry')) {
+      expect(JSON.parse(String(opts?.body)).run).toBe(1);
+      run++;
+      return { jobId: 'test' };
+    }
+    if (path.endsWith('/test'))
+      return {
+        jobId: 'test',
+        roundId: 'round',
+        run,
+        status: run === 1 ? 'partial' : 'done',
+        canRetry: run === 1,
+        progress: { completed: 4, total: 5, selective: true, ranges: [] },
+        result: analysis,
+      };
+    return original(path, opts);
+  });
+  await analyze();
+  expect(wrapper.text()).toContain('部分分析完成');
+  expect(wrapper.text()).toContain('应用当前建议');
+  expect(applyShares).not.toHaveBeenCalled();
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === '仅重试失败部分')!
+    .trigger('click');
+  await vi.waitFor(() => expect(wrapper.text()).not.toContain('部分分析完成'));
+  expect(run).toBe(2);
+  expect(applyShares).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+it('关闭弹窗不会删除正在分析的任务', async () => {
+  const { wrapper, analyze } = page();
+  let got = false;
+  const original = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request)
+    .mockClear()
+    .mockImplementation(async (path, opts) => {
+      if (path.endsWith('/test') && !opts?.method) {
+        got = true;
+        return new Promise((resolve) =>
+          opts?.signal?.addEventListener('abort', () => resolve({ status: 'processing' })),
+        );
+      }
+      return original(path, opts);
+    });
+  const pending = analyze();
+  await vi.waitFor(() => expect(got).toBe(true));
+  wrapper.unmount();
+  await pending;
+  expect(vi.mocked(request).mock.calls.some(([, opts]) => opts?.method === 'DELETE')).toBe(false);
+});

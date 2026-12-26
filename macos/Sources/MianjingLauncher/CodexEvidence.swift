@@ -11,8 +11,16 @@ struct AnalysisRequest: Decodable {
     let toMs: Int64
     let spans: [[Int64]]
     var version: Int? = nil
+    var selective: Bool? = nil
+    var compact: Bool? = nil
+    var retryKeys: [String]? = nil
 
     func validate() throws {
+        if let keys = retryKeys {
+            guard selective == true, !keys.isEmpty, keys.count <= 4000, Set(keys).count == keys.count,
+                  keys.allSatisfy({ $0.utf8.count == 64 && $0.allSatisfy { $0.isHexDigit } })
+            else { throw EvidenceError.invalid }
+        }
         guard UUID(uuidString: id) != nil, fromMs > 0, toMs > fromMs, toMs - fromMs <= 86_400_000,
               !spans.isEmpty, spans.allSatisfy({ $0.count == 2 && $0[0] >= fromMs &&
                   $0[1] <= toMs && $0[1] > $0[0] }) else { throw EvidenceError.invalid }
@@ -29,6 +37,7 @@ struct Evidence: Encodable, Hashable {
     let role: String
     let text: String
     var threadTitle: String? = nil
+    var replyChars: Int? = nil
 }
 
 enum CodexEvidence {
@@ -47,13 +56,13 @@ enum CodexEvidence {
         #"(?s)\x60{3}.*?(?:\x60{3}|\z)"#,
         #"(?im)^.*(?:pass(?:word|wd)?\b|secret|token|authorization|bearer|api[-_ ]?key|cookie|密码|密钥|口令|验证码|身份证|手机号|access[-_ ]?key).*$"#,
         #"(?i)(?:https?://|postgres(?:ql)?://|mysql://|file:|/(?:Users|home|private|var|tmp|etc|opt)/|~/)\S+"#,
-        #"(?i)[\w.+-]+@[\w.-]+\.\w+|\d{7,}|(?:sk-|gh[pousr]_|mjf_)[\w-]+|[a-zA-Z0-9_+/.=-]{28,}"#,
+        #"(?i)(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|\d{7,}|(?:sk-|gh[pousr]_|mjf_)[\w-]+|[a-zA-Z0-9_+/.=-]{28,}"#,
         #"(?im)^\s*(?:import |export |const |function |def |class |<[^>]+>|[$>]\s|Traceback |at \w+\.|[{}]).*$"#
     ]
+    private static let compiledFilters = Result { try filters.map { try NSRegularExpression(pattern: $0) } }
     static func redact(_ source: String) throws -> String {
         var s = source
-        for pattern in filters {
-            let exp = try NSRegularExpression(pattern: pattern)
+        for exp in try compiledFilters.get() {
             s = exp.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: " [已过滤] ")
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -139,14 +148,10 @@ enum CodexEvidence {
                 let at = Int64((date.timeIntervalSince1970 * 1000).rounded())
                 guard job.spans.contains(where: { at >= $0[0] && at < $0[1] }),
                       let (role, message) = visibleMessage(type, payload) else { continue }
-                guard message.utf8.count < 128000 else { throw EvidenceError.oversized }
-                let text = try redact(message)
-                if text.isEmpty { continue }
-                guard text.utf8.count < 30000 else { throw EvidenceError.oversized }
-                let event = Evidence(at: at, thread: thread, project: project, label: label,
-                    role: role, text: text, threadTitle: role == "user" ? hint : nil)
+                guard let event = try evidence(job, at: at, thread: thread, project: project, label: label,
+                    role: role, message: message, title: hint, phase: payload["phase"] as? String) else { continue }
                 if type == "event_msg" { primary.insert(event) } else { fallback.insert(event) }
-                bytes += text.utf8.count
+                bytes += event.text.utf8.count
                 guard bytes <= 2_000_000, primary.count + fallback.count <= 8000 else { throw EvidenceError.oversized }
             }
             if subagent { continue }
@@ -156,20 +161,25 @@ enum CodexEvidence {
             guard byteCount <= 1_000_000, events.count <= 4000 else { throw EvidenceError.oversized }
         }
         guard status == SQLITE_DONE else { throw EvidenceError.invalid }
-        return try batches(events, version: job.version)
+        return try batches(events, version: job.version, compact: job.compact == true)
     }
 
-    static func batches(_ events: Set<Evidence>, version: Int? = nil) throws -> [[Evidence]] {
+    static func batches(_ events: Set<Evidence>, version: Int? = nil, compact: Bool = false) throws -> [[Evidence]] {
         // Keep a request and its visible replies together within the upload budget.
-        let ordered = events.sorted { ($0.thread, $0.at) < ($1.thread, $1.at) }
+        let ordered = events.sorted {
+            ($0.thread, $0.at, $0.role != "user" ? 1 : 0, $0.text) <
+            ($1.thread, $1.at, $1.role != "user" ? 1 : 0, $1.text)
+        }
         var batches: [[Evidence]] = [[]]
         var size = 0, userTurns = 0
         var turn: [Evidence] = []
         func flush() throws {
             guard turn.first?.role == "user" else { turn = []; return }
+            // A turn can contain many progress updates. Keep just the last substantive reply.
+            if compact, turn.count > 2 { turn = [turn[0], turn[turn.count - 1]] }
             let bytes = try JSONEncoder().encode(turn).count
             guard bytes < 90000 else { throw EvidenceError.oversized }
-            if size + bytes > 90000 || batches.last!.count + turn.count > 200 || (version == 2 && userTurns >= 15) {
+            if size + bytes > 90000 || batches.last!.count + turn.count > 200 || (version == 2 && !compact && userTurns >= 15) {
                 batches.append([]); size = 0; userTurns = 0
             }
             batches[batches.count-1] += turn
@@ -184,6 +194,43 @@ enum CodexEvidence {
         try flush()
         guard batches.count <= 16 else { throw EvidenceError.oversized }
         return batches
+    }
+
+    // Keep the wire format in sync with attribution-batches.ts. Display names are mutable.
+    static func turnKey(_ turn: [Evidence]) -> String {
+        hash(turn.map { event in
+            let parts = [event.thread, event.project, String(event.at), event.role, hash(event.text)]
+            return (parts + (event.replyChars.map { [String($0)] } ?? [])).joined(separator: ":")
+        }.joined(separator: "\n"))
+    }
+
+    static func select(_ batches: [[Evidence]], for job: AnalysisRequest) throws
+        -> (batches: [[Evidence]], manifest: [String]?) {
+        try job.validate()
+        guard job.selective == true else { return (batches, nil) }
+        let requested = job.retryKeys.map { Set($0) }
+        var keys: [String] = [], seen = Set<String>(), output: [[Evidence]] = []
+        for batch in batches {
+            var selected: [Evidence] = []
+            var i = 0
+            while i < batch.count {
+                let start = i
+                guard batch[i].role == "user" else { throw EvidenceError.invalid }
+                i += 1
+                while i < batch.count && batch[i].role == "assistant" { i += 1 }
+                let turn = Array(batch[start..<i])
+                guard turn.allSatisfy({ e in e.thread == turn[0].thread &&
+                    job.spans.contains { e.at >= $0[0] && e.at < $0[1] }
+                }) else { throw EvidenceError.invalid }
+                let key = turnKey(turn)
+                guard seen.insert(key).inserted else { throw EvidenceError.invalid }
+                keys.append(key)
+                if requested?.contains(key) ?? true { selected += turn }
+            }
+            if !selected.isEmpty { output.append(selected) }
+        }
+        // Missing turns are never replaced with nearby messages or a full upload.
+        return (output.isEmpty ? [[]] : output, requested == nil ? keys : nil)
     }
 
     static func repository(_ start: URL) -> URL {
