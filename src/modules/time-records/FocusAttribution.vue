@@ -48,6 +48,8 @@ const shares = computed(() =>
   rows.value.map(({ id, percent }, i) => ({ id, percent, locked: fixedShares.value.has(i) })),
 );
 const result = ref<Analysis>();
+const failure = ref('');
+const unchanged = ref(false);
 const backup = ref<{ values: number[]; fixed: string[] }>();
 const devices = ref<FocusDevice[]>([]);
 const device = ref('');
@@ -104,6 +106,7 @@ watch(
   context,
   () => {
     cancel();
+    failure.value = '';
     result.value = undefined;
     backup.value = undefined;
     details.value = false;
@@ -116,7 +119,12 @@ watch(
 watch(
   () => JSON.stringify(shares.value),
   () => {
-    if (running) cancel();
+    failure.value = '';
+    unchanged.value = false;
+    if (running) {
+      cancel();
+      failure.value = '分配已变更，本次分析已取消';
+    }
   },
   { flush: 'sync' },
 );
@@ -134,7 +142,7 @@ function apply(data: Analysis) {
     Math.round(data.projects.reduce((s, p) => s + (p.weights[id] ?? 0), 0)),
   );
   if (!weights.some((v, i) => v > 0 && !fixedShares.value.has(i))) {
-    message.warning('未锁定任务缺少线索，已保留原比例');
+    failure.value = '未锁定任务缺少线索';
     return false;
   }
   timer.applyShares(
@@ -154,11 +162,11 @@ function undo() {
   details.value = false;
 }
 const errors: Record<string, string> = {
-  model_timeout: '模型响应超时，请稍后重试或切换模型',
+  model_timeout: '模型响应超时，请重试或切换模型',
   connection_error: '无法连接模型服务，请检查网络和服务地址',
   provider_error: '模型服务拒绝请求，请检查密钥、模型权限或额度',
   incompatible: 'Mac 未能安全读取本轮对话，请检查日志格式及大小',
-  empty: '本轮没有可匹配的对话，已保留原分配',
+  empty: '本轮没有可匹配的对话',
   failed: '模型未能完成分析，请检查配置或稍后重试',
 };
 async function analyze() {
@@ -172,6 +180,7 @@ async function analyze() {
   const task: { job?: string; abort: AbortController } = { abort: new AbortController() };
   const signal = task.abort.signal;
   running = task;
+  failure.value = '';
   status.value = '检查配置…';
   setup.value = false;
   editing.value = false;
@@ -234,13 +243,15 @@ async function analyze() {
       if (signal.aborted) return;
       if (reply.status === 'done') {
         const data = reply.result;
-        if (!data || data.draftVersion !== draftVersion || !canAdjustShares.value) return;
+        if (!data || data.draftVersion !== draftVersion || !canAdjustShares.value)
+          throw new Error('本轮分配状态已变化');
         const old = {
           values: rows.value.map((r) => r.percent),
           fixed: [...allocationDraft.value.fixedTaskIds],
         };
         running = undefined;
         if (apply(data)) {
+          unchanged.value = rows.value.every((r, i) => r.percent === old.values[i]);
           backup.value = old;
           result.value = data;
           details.value = false;
@@ -259,9 +270,9 @@ async function analyze() {
       await new Promise((resolve) => setTimeout(resolve, 750));
       if (signal.aborted) return;
     }
-    throw new Error('分析超时，原分配已保留');
+    throw new Error('分析超时');
   } catch (e) {
-    if (!signal.aborted) message.warning(e instanceof Error ? e.message : '分析失败，已保留原分配');
+    if (!signal.aborted) failure.value = e instanceof Error ? e.message : '分析失败';
   } finally {
     if (running === task) cancel();
     else if (!running) status.value = '';
@@ -312,13 +323,18 @@ const minutes = (ms: number) => Math.round(ms / 60000) + ' 分钟';
       </select>
       <span v-if="status" role="status">{{ status }}</span>
       <a v-else-if="setup" :href="settingsUrl" target="_blank" rel="noopener">查看设置 ↗</a>
-      <template v-else-if="result"
-        ><button type="button" class="accent" @click="details = !details">
+      <template v-else-if="result">
+        <span v-if="unchanged" role="status">AI 建议与当前比例一致</span>
+        <button type="button" class="accent" @click="details = !details">
           <Sparkles :size="14" /> {{ details ? '收起依据' : '查看分析依据' }}</button
         ><button type="button" :disabled="reviewLocked || changing" @click="undo">
           <Undo2 :size="14" /> 撤销
         </button></template
       >
+    </div>
+    <div v-if="failure && !editing" class="line failure" role="alert">
+      <span>{{ failure }}。本次未调整比例。</span>
+      <button v-if="canAdjustShares" type="button" @click="analyze">重新分析</button>
     </div>
     <div v-if="editing" class="line">
       <label>开始 <input v-model="from" type="datetime-local" /></label>
@@ -378,6 +394,16 @@ const minutes = (ms: number) => Math.round(ms / 60000) + ' 分钟';
 }
 .line > :first-child {
   margin-right: auto;
+}
+.failure {
+  color: #91510a;
+  background: #fff8e9;
+  padding: 8px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.failure button {
+  font-weight: 600;
 }
 button {
   background: none;
