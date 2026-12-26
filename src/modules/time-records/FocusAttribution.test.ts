@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils';
 import { NMessageProvider } from 'naive-ui';
 import { h, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
+import { analysisJob } from './focusAnalysis';
 import { readSources } from './focusMappings';
 import FocusAttribution from './FocusAttribution.vue';
 import { request } from '@/shared/api/http';
@@ -21,17 +22,25 @@ function page(analysis?: Record<string, unknown>) {
       r.percent = values[i];
     });
   });
+  const session = ref({ pending: analysis ? reviewRecord.value : null });
+  const allocationDraft = ref({ open: true, fixedTaskIds: [] as string[] });
+  const reviewOpen = ref(true);
   const timer = {
     reviewRecord,
-    session: ref({ pending: analysis ? reviewRecord.value : null }),
+    session,
     reviewRange: ref({ fromMs: 1000, toMs: 10765340 }),
-    reviewOpen: ref(true),
-    allocationDraft: ref({ fixedTaskIds: [] }),
+    reviewOpen,
+    allocationDraft,
     reviewLocked: ref(false),
     canAdjustShares: ref(true),
     fixedShares: ref(new Set<number>()),
     revision: () => 1,
     applyShares,
+    replaceReview(pending: typeof reviewRecord.value, draft: { fixedTaskIds: string[] }) {
+      reviewRecord.value = pending;
+      session.value.pending = pending;
+      allocationDraft.value = { open: true, ...draft };
+    },
   } as unknown as ReturnType<typeof useFocusTimer>;
   const component = ref<InstanceType<typeof FocusAttribution>>();
   const wrapper = mount({
@@ -55,6 +64,9 @@ function page(analysis?: Record<string, unknown>) {
   });
   return {
     wrapper,
+    reviewOpen,
+    timer,
+    component,
     applyShares,
     analyze: () => component.value!.analyze(),
     succeed: (next: number[]) => {
@@ -244,4 +256,83 @@ it('关闭弹窗不会删除正在分析的任务', async () => {
   wrapper.unmount();
   await pending;
   expect(vi.mocked(request).mock.calls.some(([, opts]) => opts?.method === 'DELETE')).toBe(false);
+});
+
+it('切回 AI 不重复请求，保留分析期间手调，应用按最新锁定项计算并可撤销', async () => {
+  const { wrapper, timer, component } = page({
+    auto: true,
+    interactions: 9,
+    segments: ['a', 'b', 'c', 'd'].map((task, i) => ({
+      task,
+      thread: task,
+      kind: 'build',
+      count: 1,
+      ms: [4000, 3000, 2000, 1000][i],
+    })),
+  });
+  vi.mocked(request).mockClear();
+  const job = component.value!.enter();
+  void component.value!.enter();
+  timer.reviewRecord.value!.allocations!.forEach((r, i) => {
+    r.percent = [40, 20, 20, 20][i];
+  });
+  await job;
+  expect(wrapper.text()).toContain('已保留你的手动调整');
+  expect(component.value!.summary).toContain('70%');
+  await component.value!.enter();
+  expect(vi.mocked(request).mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(1);
+  timer.reviewRecord.value!.allocations!.forEach((r, i) => {
+    r.percent = [55, 15, 15, 15][i];
+  });
+  timer.allocationDraft.value!.fixedTaskIds = ['a'];
+  const shares = () => timer.reviewRecord.value!.allocations!.map((r) => r.percent);
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === '应用建议')!
+    .trigger('click');
+  expect(shares()).toEqual([55, 23, 15, 7]);
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === '撤销')!
+    .trigger('click');
+  expect(shares()).toEqual([55, 15, 15, 15]);
+  expect(timer.allocationDraft.value?.fixedTaskIds).toEqual(['a']);
+  expect(wrapper.text()).toContain('应用建议');
+  wrapper.unmount();
+});
+
+it('重新打开弹窗恢复已有结果，调整时段后不展示旧建议', async () => {
+  const { wrapper, component, timer, reviewOpen } = page({});
+  const original = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request)
+    .mockClear()
+    .mockImplementation(async (path, options) => {
+      if (path.endsWith('/test'))
+        return {
+          jobId: 'test',
+          run: 1,
+          roundId: 'round',
+          status: 'done',
+          expiresAt: Date.now() + 60000,
+          fromMs: 1000,
+          toMs: 10765340,
+          elapsedMs: 10764340,
+          result: { segments: [{ task: 'a', kind: 'learn', ms: 60000 }], total: 60000 },
+        };
+      return original(path, options);
+    });
+  try {
+    await component.value!.enter();
+    reviewOpen.value = false;
+    await wrapper.vm.$nextTick();
+    reviewOpen.value = true;
+    await vi.waitFor(() => expect(wrapper.text()).toContain('应用建议'));
+    expect(vi.mocked(request).mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(1);
+    timer.reviewRange.value!.fromMs += 60000;
+    await vi.waitFor(() => expect(wrapper.text()).toContain('时段或任务已变化'));
+    expect(wrapper.text()).not.toContain('应用建议');
+  } finally {
+    wrapper.unmount();
+    analysisJob.value = null;
+  }
 });

@@ -1,156 +1,187 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { formatFocusPercent } from './focusModel';
 
-const props = defineProps<{
-  rows: readonly { task: { id: string; title: string }; percent: number; color: string }[];
-  activeId?: string;
+type Row = {
+  task: { id: string; title: string };
+  percent: number;
+  color: string;
+  locked?: boolean;
+};
+const props = defineProps<{ rows: readonly Row[]; activeId?: string; maximum: number }>();
+const emit = defineEmits<{
+  select: [id: string];
+  adjust: [id: string, value: number];
+  finish: [id: string, cancel: boolean];
 }>();
-defineEmits<{ select: [id: string] }>();
 
-const gradientId = useId();
-const radians = Math.PI / 180;
-function point(angle: number, radius: number) {
-  return [130 + Math.sin(angle * radians) * radius, 130 - Math.cos(angle * radians) * radius];
-}
-
-// Tangent corner arcs shrink on narrow slices so even a 1% allocation has a visible gap.
-function sector(start: number, end: number, active: boolean) {
-  const outer = active ? 124 : 119;
-  const inner = 83;
-  const corner = Math.min(10, ((end - start) * radians * inner) / 3);
-  const a = Math.asin(corner / (outer - corner)) / radians;
-  const b = Math.asin(corner / (inner + corner)) / radians;
-  const top = Math.sqrt(outer * (outer - 2 * corner));
-  const bottom = Math.sqrt(inner * (inner + 2 * corner));
-  const round = 'A ' + corner + ' ' + corner + ' 0 0 1';
-  return [
-    'M',
-    point(start + a, outer),
-    'A',
-    outer,
-    outer,
-    0,
-    Number(end - start - 2 * a > 180),
-    1,
-    point(end - a, outer),
-    round,
-    point(end, top),
-    'L',
-    point(end, bottom),
-    round,
-    point(end - b, inner),
-    'A',
-    inner,
-    inner,
-    0,
-    Number(end - start - 2 * b > 180),
-    0,
-    point(start + b, inner),
-    round,
-    point(start, bottom),
-    'L',
-    point(start, top),
-    round,
-    point(start + a, outer),
-    'Z',
-  ].join(' ');
-}
-
+// One revolution represents 100 percentage points. Keep the leading edge of
+// the dragged slice stationary as preceding slices change their shares.
+const svg = ref<SVGSVGElement>();
+const origin = ref(0);
 const arcs = computed(() => {
-  let offset = 0;
-  return props.rows
-    .filter((row) => row.percent > 0)
-    .map(({ task, percent, color }, i) => {
-      const start = offset;
-      offset += percent * 3.6;
-      const gap = Math.min(1.45, percent * 0.45);
-      const active = task.id === props.activeId;
-      const [x1, y1] = point(start, 105);
-      const [x2, y2] = point(start + Math.min(180, percent * 3.6), 105);
-      return {
-        ...task,
-        percent,
-        color,
-        active,
-        x1,
-        y1,
-        x2,
-        y2,
-        gradient: gradientId + '-arc-' + i,
-        path: percent === 100 ? '' : sector(start + gap, offset - gap, active),
-      };
-    });
+  let offset = origin.value;
+  return props.rows.map((row) => {
+    const start = offset;
+    offset += row.percent;
+    const gap = Math.min(0.16, row.percent / 6);
+    return {
+      ...row,
+      id: row.task.id,
+      start,
+      end: offset,
+      length: row.percent === 100 ? 100 : row.percent - gap * 2,
+      angle: (start + (row.percent === 100 ? 0 : gap)) * 3.6 - 90,
+      draggable: !row.locked && props.maximum > 0,
+    };
+  });
 });
+const handle = computed(() => arcs.value.find((a) => a.id === props.activeId && a.draggable));
+const drag = ref<{
+  id: string;
+  pointer: number;
+  angle: number;
+  initial: number;
+  value: number;
+  start: number;
+  originalOrigin: number;
+  moved: boolean;
+}>();
+
+function angle(e: PointerEvent) {
+  const box = svg.value!.getBoundingClientRect();
+  const dx = e.clientX - box.left - box.width / 2;
+  const dy = e.clientY - box.top - box.height / 2;
+  if (Math.hypot(dx, dy) < box.width * 0.18) return;
+  return (Math.atan2(dy, dx) * 50) / Math.PI;
+}
+function begin(e: PointerEvent, arc: (typeof arcs.value)[number]) {
+  if (drag.value || e.button !== 0 || !props.activeId) return;
+  emit('select', arc.id);
+  const start = angle(e);
+  if (!arc.draggable || start === undefined) return;
+  svg.value!.setPointerCapture(e.pointerId);
+  drag.value = {
+    id: arc.id,
+    pointer: e.pointerId,
+    angle: start,
+    value: arc.percent,
+    initial: arc.percent,
+    start: arc.start,
+    originalOrigin: origin.value,
+    moved: false,
+  };
+}
+function move(e: PointerEvent) {
+  const d = drag.value;
+  if (!d || d.pointer !== e.pointerId) return;
+  const next = angle(e);
+  if (next === undefined) return;
+  const delta = ((next - d.angle + 150) % 100) - 50;
+  if (!d.moved && Math.abs(delta) < 0.8) return;
+  d.moved = true;
+  d.angle = next;
+  d.value = Math.min(props.maximum, Math.max(0, d.value + delta));
+  emit('adjust', d.id, Math.round(d.value));
+}
+watch(
+  () => props.rows,
+  () => {
+    const d = drag.value;
+    if (!d) return;
+    const arc = arcs.value.find((a) => a.id === d.id);
+    if (!arc?.draggable || props.activeId !== d.id) {
+      drag.value = undefined;
+      return;
+    }
+    origin.value =
+      arc.percent === d.initial ? d.originalOrigin : origin.value + d.start - arc.start;
+  },
+  { flush: 'post' },
+);
+function finish(e: PointerEvent, cancel: boolean) {
+  const d = drag.value;
+  if (!d || d.pointer !== e.pointerId) return;
+  drag.value = undefined;
+  if (!d.moved) return;
+  if (cancel || Math.round(d.value) === d.initial) origin.value = d.originalOrigin;
+  emit('finish', d.id, cancel);
+}
 </script>
 
 <template>
-  <div class="allocation-ring" :class="{ interactive: activeId !== undefined }">
-    <svg viewBox="0 0 260 260" aria-hidden="true">
-      <defs>
-        <linearGradient
-          v-for="arc in arcs"
-          :id="arc.gradient"
-          :key="arc.id"
-          gradientUnits="userSpaceOnUse"
-          :x1="arc.x1"
-          :x2="arc.x2"
-          :y1="arc.y1"
-          :y2="arc.y2"
-        >
-          <stop :stop-color="'color-mix(in srgb, ' + arc.color + ' 68%, white)'" />
-          <stop offset=".53" :stop-color="arc.color" />
-          <stop offset="1" :stop-color="'color-mix(in srgb, ' + arc.color + ' 82%, black)'" />
-        </linearGradient>
-      </defs>
-      <!-- Keyboard and zero-percent selections are provided by the task list. -->
+  <div class="allocation-ring" :class="{ dragging: drag }">
+    <!-- The task list and range input are keyboard alternatives for every slice. -->
+    <svg
+      ref="svg"
+      viewBox="0 0 260 260"
+      aria-hidden="true"
+      @pointermove="move"
+      @pointerup="finish($event, false)"
+      @pointercancel="finish($event, true)"
+      @lostpointercapture="finish($event, true)"
+    >
       <g
-        v-for="arc in arcs"
+        v-for="arc in arcs.filter((a) => a.percent > 0)"
         :key="arc.id"
         class="slice"
-        :class="{ active: arc.active }"
-        :style="{ color: arc.color }"
-        @click="activeId !== undefined && $emit('select', arc.id)"
+        :class="{ active: activeId === arc.id, draggable: arc.draggable }"
+        @pointerdown="begin($event, arc)"
+        @click="activeId && !drag && $emit('select', arc.id)"
       >
-        <title>{{ arc.title }} · {{ formatFocusPercent(arc.percent) }}</title>
-        <path v-if="arc.path" :d="arc.path" :fill="'url(#' + arc.gradient + ')'" />
+        <title>{{ arc.task.title }} · {{ formatFocusPercent(arc.percent) }}</title>
         <circle
-          v-else
           cx="130"
           cy="130"
           r="103"
           fill="none"
-          :stroke="'url(#' + arc.gradient + ')'"
-          :stroke-width="arc.active ? 41 : 36"
+          :stroke="arc.color"
+          :stroke-width="activeId === arc.id ? 40 : 38"
+          pathLength="100"
+          :stroke-dasharray="arc.length + ' 100'"
+          :transform="'rotate(' + arc.angle + ' 130 130)'"
         />
+      </g>
+      <g
+        v-if="handle"
+        class="grip"
+        :transform="'rotate(' + handle.end * 3.6 + ' 130 130)'"
+        @pointerdown="begin($event, handle)"
+      >
+        <circle cx="130" cy="27" r="15" fill="transparent" />
+        <circle cx="130" cy="27" r="7" fill="white" :stroke="handle.color" stroke-width="2.5" />
       </g>
     </svg>
   </div>
 </template>
-
 <style scoped>
 .allocation-ring {
-  display: grid;
-  place-items: center;
-  width: min(100%, 260px);
+  width: min(100%, 280px);
   aspect-ratio: 1;
+  user-select: none;
 }
 svg {
+  touch-action: none;
   display: block;
   width: 100%;
   overflow: visible;
 }
-.interactive .slice {
+.slice {
   cursor: pointer;
 }
-.slice.active,
-.slice:hover {
-  filter: drop-shadow(0 3px 5px color-mix(in srgb, currentColor 25%, transparent));
+.slice.draggable,
+.grip {
+  cursor: grab;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .slice {
-    transition: filter 0.15s ease;
-  }
+.dragging .slice,
+.dragging .grip {
+  cursor: grabbing;
+}
+.slice:hover {
+  filter: brightness(0.96);
+}
+.grip {
+  filter: drop-shadow(0 1px 2px #152c3626);
 }
 @media (max-width: 639px) {
   .allocation-ring {

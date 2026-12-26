@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { NButton, NModal } from 'naive-ui';
-import { LockKeyhole, LockKeyholeOpen, Minus, Pencil, Plus, Sparkles, X } from 'lucide-vue-next';
+import {
+  LockKeyhole,
+  LockKeyholeOpen,
+  Minus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-vue-next';
+import { analysisJob } from './focusAnalysis';
 import FocusAttribution from './FocusAttribution.vue';
 import FocusAllocationRing from './FocusAllocationRing.vue';
 import { focusTaskColors } from './focusTaskColors';
@@ -11,7 +21,7 @@ import type { FocusTask } from './focusTasks';
 import type { useFocusTimer } from './useFocusTimer';
 
 const ai = ref<InstanceType<typeof FocusAttribution>>();
-const analyzing = ref(false);
+const aiMode = ref(false);
 const props = defineProps<{ timer: ReturnType<typeof useFocusTimer>; siblings: FocusTask[] }>();
 const emit = defineEmits<{ closed: [] }>();
 const {
@@ -41,6 +51,25 @@ const {
   canAdjustShares,
   averagePercentages,
 } = props.timer;
+const hasAI = computed(() =>
+  Boolean(props.timer.cloud.value && (allocationDraft.value || session.value.pending?.task?.id)),
+);
+watch(
+  [reviewOpen, () => session.value.pending?.id],
+  ([open, id]) => {
+    if (!open) return;
+    const job = analysisJob.value;
+    aiMode.value = !!job && job.roundId === id && job.expiresAt > Date.now();
+  },
+  { immediate: true },
+);
+function enterAnalysis() {
+  if (!ai.value || aiMode.value || !ai.value.commitTime()) return;
+  commitPercent();
+  expanded.value = false;
+  aiMode.value = true;
+  void ai.value.enter();
+}
 // Keep colors stable when a supplemental task is removed or added again.
 const taskColors = new Map<string, string>();
 watch(
@@ -96,7 +125,9 @@ function taskLabel(task: FocusTask) {
     : task.title;
 }
 const ringRows = computed(() =>
-  [...groups.value.values()].flatMap((group) => group.entries.map((entry) => entry.row)),
+  [...groups.value.values()].flatMap((group) =>
+    group.entries.map(({ row, index }) => ({ ...row, locked: fixedShares.value.has(index) })),
+  ),
 );
 const selectedId = ref<string>();
 const activeIndex = computed(() => {
@@ -288,6 +319,17 @@ function beginSlider(keyboard: boolean) {
   return sliderEdit;
 }
 
+function adjustRing(id: string, value: number) {
+  if (active.value?.task.id !== id || !adjustable.value) return;
+  changePercent(activeIndex.value, value, beginSlider(false).weights);
+}
+function finishRing(id: string, cancel: boolean) {
+  if (sliderEdit?.id !== id || active.value?.task.id !== id) return;
+  if (!cancel) return commitSlider();
+  props.timer.applyShares(sliderEdit.weights);
+  resetSlider();
+}
+
 function changeSlider(event: Event) {
   const edit = beginSlider(false);
   changePercent(
@@ -457,7 +499,21 @@ function handleDurationKey(event: KeyboardEvent) {
         <h2 :id="headingId" ref="heading" tabindex="-1">
           {{ allocationDraft ? '分配专注时长' : '记录专注' }}
         </h2>
-        <span v-if="allocationDraft" class="allocation-overview muted"
+        <div v-if="hasAI" class="mode-switch" role="group" aria-label="分配方式">
+          <button type="button" :aria-pressed="!aiMode" @click="aiMode = false">
+            <Pencil :size="15" />自由分配
+          </button>
+          <button type="button" :aria-pressed="aiMode" @click="enterAnalysis">
+            <Sparkles :size="16" />AI 分析
+            <span
+              v-if="!aiMode && (ai?.status || ai?.hasResult || ai?.failure)"
+              class="mode-dot"
+              aria-hidden="true"
+              :title="ai.status || ai.failure || '查看分析结果'"
+            ></span>
+          </button>
+        </div>
+        <span v-else-if="allocationDraft" class="allocation-overview muted"
           >合计 {{ rows.reduce((total, row) => total + row.percent, 0) }}%</span
         >
         <NButton
@@ -472,12 +528,7 @@ function handleDurationKey(event: KeyboardEvent) {
       </header>
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div class="allocation-body">
-          <FocusAttribution
-            v-if="timer.cloud.value && (allocationDraft || session.pending.task?.id)"
-            ref="ai"
-            :timer="timer"
-            @busy="analyzing = $event"
-          />
+          <FocusAttribution v-if="hasAI" ref="ai" :timer="timer" :active="aiMode" />
           <div :class="{ 'allocation-layout': allocationDraft }">
             <div class="record-duration" :class="'duration-' + durationSize">
               <div class="duration-dial">
@@ -485,7 +536,10 @@ function handleDurationKey(event: KeyboardEvent) {
                   v-if="allocationDraft && active"
                   :rows="ringRows"
                   :active-id="active.task.id"
-                  @select="selectTask($event, true)"
+                  :maximum="canAdjustShares ? remainingShare : 0"
+                  @select="selectTask($event)"
+                  @adjust="adjustRing"
+                  @finish="finishRing"
                 />
                 <div class="duration-center">
                   <span v-if="allocationDraft" class="duration-caption muted">总时长</span>
@@ -558,7 +612,7 @@ function handleDurationKey(event: KeyboardEvent) {
             <div v-if="allocationDraft && active" class="allocation-pane">
               <div class="allocation-list" role="group" aria-label="任务分配">
                 <template v-for="[key, group] in groups" :key="key">
-                  <div v-if="group.title" class="allocation-group">
+                  <div v-if="group.title && !aiMode" class="allocation-group">
                     <strong>{{ group.title }}</strong>
                     <span>{{ group.percent }}%</span>
                   </div>
@@ -579,7 +633,9 @@ function handleDurationKey(event: KeyboardEvent) {
                         <span class="task-dot" :style="{ backgroundColor: row.color }"></span>
                         <span>
                           <span class="task-name">{{
-                            row.parentTask?.id === row.task.id ? '直接计时' : row.task.title
+                            row.parentTask?.id === row.task.id && !aiMode
+                              ? '直接计时'
+                              : row.task.title
                           }}</span>
                           <span class="task-time muted">{{
                             reviewRecord ? row.duration : '—'
@@ -612,10 +668,11 @@ function handleDurationKey(event: KeyboardEvent) {
                         :disabled="fixedShares.has(index) || !canAdjustShares"
                         @focus="editPercent(row.task.id, $event)"
                         @input="
+                          ai?.markEdited();
                           percentEdit = {
                             id: row.task.id,
                             value: ($event.target as HTMLInputElement).value,
-                          }
+                          };
                         "
                         @blur="commitPercent"
                         @keydown.enter="closePercent"
@@ -646,7 +703,7 @@ function handleDurationKey(event: KeyboardEvent) {
                   </div>
                 </template>
               </div>
-              <div class="share-editor">
+              <div v-if="!aiMode" class="share-editor">
                 <div class="share-heading">
                   <label for="share-slider"
                     ><span
@@ -686,7 +743,11 @@ function handleDurationKey(event: KeyboardEvent) {
                   :max="adjustable ? remainingShare : 100"
                   step="1"
                   :value="active.percent"
-                  :style="{ accentColor: active.color }"
+                  :style="{
+                    '--share-color': active.color,
+                    '--share-fill':
+                      (adjustable ? (active.percent / remainingShare) * 100 : active.percent) + '%',
+                  }"
                   :disabled="!adjustable"
                   :aria-valuetext="
                     active.percent + '%' + (reviewRecord ? '，' + active.duration : '')
@@ -701,6 +762,9 @@ function handleDurationKey(event: KeyboardEvent) {
               </div>
             </div>
           </div>
+          <p v-if="aiMode && ai?.summary" class="insight">
+            <Sparkles :size="18" />{{ ai.summary }}
+          </p>
           <section v-if="candidates.length" v-show="expanded" class="supplement">
             <ul id="supplement-list">
               <li v-for="task in candidates" :key="task.id">
@@ -735,12 +799,10 @@ function handleDurationKey(event: KeyboardEvent) {
           </div>
           <p v-if="saveError" class="allocation-error" role="alert">{{ saveError }}</p>
         </div>
-        <div
-          class="allocation-buttons allocation-actions"
-          :class="{ 'with-ai': timer.cloud.value && (allocationDraft || session.pending.task?.id) }"
-        >
+        <div class="allocation-buttons allocation-actions">
+          <NButton quaternary :disabled="saving" @click="updateReviewOpen(false)">稍后</NButton>
           <button
-            v-if="candidates.length"
+            v-if="candidates.length && !aiMode"
             id="supplement-toggle"
             type="button"
             class="supplement-toggle"
@@ -753,21 +815,21 @@ function handleDurationKey(event: KeyboardEvent) {
             补选子任务（{{ candidates.length }}）
           </button>
 
-          <div class="allocation-buttons action-secondary">
-            <NButton quaternary :disabled="saving" @click="updateReviewOpen(false)"> 稍后 </NButton>
+          <div class="action-secondary">
             <NButton
-              v-if="timer.cloud.value && (allocationDraft || session.pending.task?.id)"
-              :disabled="
-                !analyzing &&
-                (reviewLocked ||
-                  !reviewRecord ||
-                  (allocationDraft && !canAdjustShares && !remainingShare))
-              "
-              @click="ai?.analyze()"
-              ><template #icon><Sparkles :size="16" /></template
-              >{{ analyzing ? '停止分析' : 'AI 归因分析' }}</NButton
+              v-if="aiMode && ai && !ai.failure"
+              quaternary
+              :disabled="ai.changing || (!ai.status && (!ai.canAnalyze || !reviewRecord))"
+              @click="ai.analyze()"
             >
-            <NButton v-if="allocationDraft" :disabled="!canAdjustShares" @click="averageRemaining">
+              <template v-if="!ai.status" #icon><RotateCcw :size="16" /></template>
+              {{ ai.status ? '停止分析' : ai.hasResult ? '重新分析' : '开始分析' }}
+            </NButton>
+            <NButton
+              v-if="allocationDraft && !aiMode"
+              :disabled="!canAdjustShares"
+              @click="averageRemaining"
+            >
               {{ fixedShares.size ? '均分剩余' : '平均分配' }}
             </NButton>
           </div>
@@ -802,7 +864,7 @@ function handleDurationKey(event: KeyboardEvent) {
   box-sizing: border-box;
   padding: clamp(16px, 3vw, 24px);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow-modal);
 }
@@ -817,12 +879,12 @@ function handleDurationKey(event: KeyboardEvent) {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 6px;
 }
 .allocation-header h2 {
   margin: 0 auto 0 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 21px;
+  font-weight: 700;
 }
 .allocation-header h2:focus {
   outline: none;
@@ -962,7 +1024,7 @@ function handleDurationKey(event: KeyboardEvent) {
   gap: 12px;
 }
 .allocation-layout .duration-dial {
-  width: min(100%, 260px);
+  width: min(100%, 276px);
 }
 .allocation-layout .duration-center {
   width: 58%;
@@ -1010,18 +1072,18 @@ function handleDurationKey(event: KeyboardEvent) {
   font-variant-numeric: tabular-nums;
 }
 .allocation-list {
-  max-height: min(40dvh, 320px);
+  max-height: max(340px, 42dvh);
   overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  gap: 0;
 }
 .allocation-group {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 6px 4px;
+  padding: 6px 6px 3px;
   font-size: 13px;
   overflow-wrap: anywhere;
   color: var(--heading);
@@ -1040,10 +1102,8 @@ function handleDurationKey(event: KeyboardEvent) {
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
   align-items: center;
-  border-radius: var(--radius);
-  padding: 5px 3px 5px 12px;
+  padding: 7px 3px 7px 12px;
 }
-.allocation-row.chosen,
 .allocation-row:hover {
   background: var(--surface-2);
 }
@@ -1075,8 +1135,8 @@ function handleDurationKey(event: KeyboardEvent) {
   overflow-wrap: anywhere;
 }
 .task-dot {
-  width: 10px;
-  height: 10px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   flex: none;
 }
@@ -1109,7 +1169,7 @@ function handleDurationKey(event: KeyboardEvent) {
   border: 0;
   outline: none;
   width: 42px;
-  padding: 8px 2px;
+  padding: 6px 2px;
   text-align: right;
   font: inherit;
   background: none;
@@ -1171,8 +1231,32 @@ function handleDurationKey(event: KeyboardEvent) {
   display: block;
   cursor: pointer;
   touch-action: pan-y;
+  appearance: none;
+  border-radius: 5px;
+  accent-color: var(--share-color);
+  background: linear-gradient(
+      to right,
+      var(--share-color) var(--share-fill),
+      var(--line) var(--share-fill)
+    )
+    center / 100% 5px no-repeat;
+}
+#share-slider::-webkit-slider-thumb {
+  appearance: none;
+  height: 16px;
+  width: 16px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--share-color);
+  box-shadow: 0 1px 4px #0002;
+}
+#share-slider::-moz-range-thumb {
+  background: var(--share-color);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
 }
 #share-slider:disabled {
+  opacity: 0.55;
   cursor: default;
 }
 .allocation-help {
@@ -1185,30 +1269,21 @@ function handleDurationKey(event: KeyboardEvent) {
     gap: 12px;
   }
   .allocation-layout .duration-dial {
-    width: 200px;
+    width: clamp(166px, 22dvh, 200px);
     max-width: 100%;
   }
   .allocation-list {
-    max-height: min(35dvh, 280px);
-  }
-  @media (max-height: 700px) {
-    .allocation-list {
-      max-height: none;
-    }
+    max-height: none;
+    overflow: visible;
   }
   .allocation-row {
-    padding-left: 6px;
+    padding: 3px 0 3px 5px;
     gap: 3px;
   }
   .share-input input {
     font-size: 16px;
   }
-  .allocation-actions .supplement-toggle {
-    flex-basis: 100%;
-  }
-  .allocation-actions .supplement-toggle + .action-secondary {
-    margin-left: auto;
-  }
+
   .allocation-modal .allocation-actions {
     margin-top: 10px;
     padding-top: 10px;
@@ -1295,13 +1370,15 @@ function handleDurationKey(event: KeyboardEvent) {
   padding: 15px 0 0;
 }
 .allocation-actions .action-secondary {
-  margin-right: auto;
+  margin-left: auto;
 }
-.allocation-actions .supplement-toggle {
-  margin-right: auto;
+.allocation-actions :deep(.n-button) {
+  height: 38px;
+  font-weight: 500;
 }
-.allocation-actions .supplement-toggle + .action-secondary {
-  margin-right: 0;
+.allocation-actions :deep([type='submit']) {
+  font-weight: 600;
+  padding: 0 20px;
 }
 .supplement ul {
   max-height: 160px;
@@ -1312,25 +1389,110 @@ function handleDurationKey(event: KeyboardEvent) {
   margin: 0;
   color: var(--danger);
 }
-@media (max-width: 540px) {
-  .allocation-actions.with-ai {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+
+.mode-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-2);
+  border-radius: 11px;
+  margin-right: auto;
+}
+.mode-switch button {
+  position: relative;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  border: 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 128px;
+  height: 34px;
+  cursor: pointer;
+}
+.mode-switch button[aria-pressed='true'] {
+  color: var(--heading);
+  background: var(--surface);
+  box-shadow:
+    0 1px 4px #1018281a,
+    0 0 0 1px #10182809;
+  font-weight: 600;
+}
+.mode-dot {
+  position: absolute;
+  top: 6px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  background: #398d83;
+  border-radius: 50%;
+}
+.insight {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--heading);
+}
+.insight svg {
+  flex: none;
+  color: #398d83;
+}
+.single-ai .mode-switch button {
+  width: 108px;
+}
+.allocation-row + .allocation-row {
+  border-top: 1px solid var(--line);
+}
+.allocation-row.chosen .task-dot {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 4px var(--line);
+}
+.task-name,
+.share-input {
+  font-size: 15px;
+}
+@media (max-width: 639px) {
+  .allocation-body {
     gap: 8px;
   }
-  .allocation-actions.with-ai .action-secondary {
-    display: contents;
+  .allocation-header {
+    flex-wrap: wrap;
+    gap: 8px;
   }
-  .allocation-actions.with-ai .supplement-toggle {
-    grid-column: 1/-1;
+  .allocation-header h2 {
+    font-size: 18px;
   }
-  .allocation-actions.with-ai .action-secondary :deep(button:nth-child(1)) {
-    grid-column: 1;
-    grid-row: 3;
+  .mode-switch {
+    order: 3;
+    width: 100%;
   }
-  .allocation-actions.with-ai > :deep(button[type='submit']) {
-    grid-column: 2;
-    grid-row: 3;
+  .mode-switch button {
+    flex: 1;
+    width: auto;
+  }
+  .allocation-actions {
+    gap: 3px;
+  }
+  .allocation-actions .supplement-toggle {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .allocation-actions :deep(.n-button) {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .task-name {
+    font-size: 14px;
+  }
+  .share-input input {
+    width: 34px;
   }
 }
 </style>

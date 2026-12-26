@@ -1182,3 +1182,84 @@ it('保留未编辑的短时记录，只允许修改为至少一分钟，可输�
   await click('保存记录');
   expect(stored().records[0].elapsedMs).toBe((27 * 60 + 13) * minuteMs);
 });
+
+function ringPointer() {
+  const svg = allocation()!.querySelector<SVGSVGElement>('.allocation-ring svg')!;
+  svg.setPointerCapture = vi.fn();
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 260, 260));
+  return async (type: string, position: number, selector?: string) => {
+    const rad = (position * Math.PI) / 50;
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      clientX: 130 + 103 * Math.sin(rad),
+      clientY: 130 - 103 * Math.cos(rad),
+    });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    (selector ? svg.querySelector(selector)! : svg).dispatchEvent(event);
+    await nextTick();
+  };
+}
+
+it('拖动圆环跨过十二点，经过 100% 再回拉沿用初始权重，取消或回到原值不锁定', async () => {
+  await openAllocation();
+  await setPercent('algorithms', '40');
+  await setPercent('fundamentals', '30');
+  const pointer = ringPointer();
+  await pointer('pointerdown', 95, '.slice');
+  await pointer('pointermove', 5);
+  expect(shares()).toEqual([50, 25, 25]);
+  await pointer('pointercancel', 5);
+  expect(shares()).toEqual([40, 30, 30]);
+  await pointer('pointerdown', 40, '.grip');
+  await pointer('pointermove', 75);
+  await pointer('pointermove', 0);
+  expect(shares()).toEqual([100, 0, 0]);
+  await pointer('pointermove', 65);
+  await pointer('pointermove', 40);
+  await pointer('pointerup', 40);
+  expect(shares()).toEqual([40, 30, 30]);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual([]);
+});
+it('拖动未选中的扇区，保持已锁比例，松手后仅锁本项，末项自动补足', async () => {
+  await openAllocation();
+  await setPercent('interviews', '10');
+  lockButton('interviews').click();
+  await nextTick();
+  const pointer = ringPointer();
+  const initial = shares()!;
+  await pointer('pointerdown', 70, '.slice:nth-child(2)');
+  await pointer('pointermove', 80);
+  expect(shares()).toEqual([initial[0] - 10, initial[1] + 10, 10]);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews']);
+  await pointer('pointerup', 80);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews', 'fundamentals']);
+  expect(allocation()!.querySelector('.grip')).toBeNull();
+});
+
+it('四项从 40:30:20:10 拖至 50:24:16:10，锁定项不变，分钟数守恒', async () => {
+  seedTask({ id: 'writing', title: '写笔记' });
+  await openAllocation([...taskIds, 'writing'], 179 * minuteMs);
+  await setPercent('writing', '10');
+  lockButton('writing').click();
+  await nextTick();
+  await setPercent('algorithms', '40');
+  lockButton('algorithms').click();
+  await nextTick();
+  await setPercent('fundamentals', '30');
+  lockButton('algorithms').click();
+  await nextTick();
+  expect(shares()).toEqual([40, 30, 20, 10]);
+  const pointer = ringPointer();
+  await pointer('pointerdown', 40, '.grip');
+  await pointer('pointermove', 45);
+  await pointer('pointermove', 50);
+  await pointer('pointerup', 50);
+  expect(shares()).toEqual([50, 24, 16, 10]);
+  expect(stored().allocationDraft?.fixedTaskIds).toEqual(['writing', 'algorithms']);
+  expect([...allocation()!.querySelectorAll('.task-time')].map((el) => el.textContent)).toEqual([
+    '1 小时 29 分钟',
+    '43 分钟',
+    '29 分钟',
+    '18 分钟',
+  ]);
+});

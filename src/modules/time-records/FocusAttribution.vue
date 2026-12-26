@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue';
 import { NButton, useMessage } from 'naive-ui';
-import { Sparkles, ChevronDown, Undo2 } from 'lucide-vue-next';
+import { CircleCheck, ChevronDown, ChevronRight, Undo2 } from 'lucide-vue-next';
 import {
   analysisJob,
   jobVersion,
@@ -24,8 +24,11 @@ import {
 import type { FocusRecord, FocusAllocationDraft } from './focusModel';
 import type { useFocusTimer } from './useFocusTimer';
 
-const { timer } = defineProps<{ timer: ReturnType<typeof useFocusTimer> }>();
-const emit = defineEmits<{ busy: [value: boolean] }>();
+const { timer, active = true } = defineProps<{
+  timer: ReturnType<typeof useFocusTimer>;
+  active?: boolean;
+}>();
+
 const {
   reviewRecord,
   reviewRange,
@@ -77,6 +80,7 @@ const backup = ref<{
   draft?: FocusAllocationDraft;
 }>();
 const preview = ref(false);
+const manuallyEdited = ref(false);
 const changing = ref(false);
 const remember = ref(true);
 const mappingLabels = {
@@ -233,6 +237,7 @@ let running: Task | undefined;
 let viewed = '';
 let expiration: ReturnType<typeof setTimeout> | undefined;
 function clearResult() {
+  manuallyEdited.value = false;
   clearTimeout(expiration);
   preview.value = false;
   result.value = undefined;
@@ -287,6 +292,7 @@ function cancel() {
   old.stop = true;
   detach();
   if (old.job) {
+    if (analysisJob.value?.jobId === old.job) analysisJob.value = null;
     viewed = old.job + '/*';
     void request(base + '/' + old.job, { method: 'DELETE' }).catch(() => {
       failure.value = '未能停止分析，请稍后查看进度';
@@ -316,23 +322,21 @@ watch(
   },
   { flush: 'sync' },
 );
-watch(
-  () => JSON.stringify(shares.value),
-  () => {
-    if (running) running.changed = true;
-  },
-  { flush: 'sync' },
-);
-watch(
-  () => !!status.value || changing.value,
-  (b) => emit('busy', b),
-  { flush: 'sync' },
-);
+watch(() => JSON.stringify(shares.value), markEdited, { flush: 'sync' });
 onBeforeUnmount(() => {
   detach();
   clearTimeout(expiration);
-  emit('busy', false);
 });
+function acceptLegacy(data: Analysis) {
+  if (reviewLocked.value) return;
+  const values = rows.value.map((r) => r.percent);
+  const fixed = [...(allocationDraft.value?.fixedTaskIds ?? [])];
+  if (!apply(data)) return;
+  unchanged.value = rows.value.every((r, i) => r.percent === values[i]);
+  backup.value = { values, fixed };
+  preview.value = false;
+  failure.value = '';
+}
 function apply(data: Analysis) {
   const weights = rows.value.map(({ id }) =>
     Math.round(data.projects.reduce((s, p) => s + (p.weights[id] ?? 0), 0)),
@@ -354,9 +358,11 @@ function undo() {
   if (!backup.value) return;
   if (backup.value.pending) replace(backup.value.pending, backup.value.draft);
   else timer.applyShares(backup.value.values, backup.value.fixed);
-  preview.value = false;
+  preview.value = true;
+  manuallyEdited.value = false;
+  unchanged.value = false;
   failure.value = '';
-  result.value = undefined;
+
   backup.value = undefined;
   details.value = false;
 }
@@ -380,6 +386,7 @@ const errors: Record<string, string> = {
   failed: '模型未能完成分析，请检查配置或稍后重试',
 };
 async function analyze() {
+  if (changing.value) return;
   if (running) {
     cancel();
     return;
@@ -487,7 +494,18 @@ async function follow(task: Task, id: string, draftVersion?: string) {
       if (!terminalStatus(reply.status)) cancel();
       throw new Error('本轮时段或任务已变化，请重新分析');
     }
-    progress.value = reply.progress;
+    // Make the server's job available on immediate reopen, before the session poll.
+    if (reply.jobId && reply.roundId && reply.expiresAt && reply.run) {
+      const { jobId, roundId, expiresAt, run, status: jobStatus } = reply;
+      const cached = analysisJob.value;
+      if (
+        cached?.jobId !== jobId ||
+        cached.run !== run ||
+        cached.status !== jobStatus ||
+        cached.expiresAt !== expiresAt
+      )
+        analysisJob.value = { jobId, roundId, expiresAt, run, status: jobStatus };
+    }
     if (terminalStatus(reply.status)) {
       clearResult();
       progress.value = reply.progress;
@@ -511,27 +529,22 @@ async function follow(task: Task, id: string, draftVersion?: string) {
         reply.status === 'done' &&
         canAnalyze.value &&
         !document.hidden;
-      const old = {
-        values: rows.value.map((r) => r.percent),
-        fixed: [...(allocationDraft.value?.fixedTaskIds ?? [])],
-        pending: session?.value.pending ?? undefined,
-        draft: allocationDraft.value,
-      };
+      result.value = data;
+      manuallyEdited.value = !!task.changed;
+      preview.value = true;
       if (data.segments) {
         const owner = identity.value?.user?.id;
         if (owner && reviewRecord.value)
           rememberSources(owner, reviewRecord.value.id, data.segments);
-        result.value = data;
-        backup.value = old;
-        preview.value = true;
         if (auto && data.auto) accept();
-      } else if (auto && apply(data)) {
-        unchanged.value = rows.value.every((r, i) => r.percent === old.values[i]);
-        backup.value = old;
-        result.value = data;
+      } else {
+        // Older jobs have project weights only. They still need a deliberate
+        // apply action if the draft changed while the model was running.
+        if (auto) acceptLegacy(data);
       }
       return;
     }
+    progress.value = reply.progress;
     if (errors[reply.status]) throw new Error(errors[reply.status]);
     if (!['waiting', 'preparing', 'reading', 'processing'].includes(reply.status))
       throw new Error('分析状态未知');
@@ -584,7 +597,7 @@ watch(
   },
   { immediate: true },
 );
-defineExpose({ analyze, cancel, commitTime });
+
 async function correct(p: Project, event: Event) {
   const taskId = (event.target as HTMLSelectElement).value;
   (event.target as HTMLSelectElement).value = '-';
@@ -634,6 +647,61 @@ const breakdown = computed(() => {
 });
 const matched = computed(() => breakdown.value.reduce((n, g) => n + (g.id ? g.ms : 0), 0));
 const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.size > 1));
+const summary = computed(() => {
+  if (status.value || failure.value || !matched.value || !result.value?.segments) return '';
+  const groups = breakdown.value.filter((g) => g.id && g.ms > 0);
+  const top = groups.slice(0, groups.length > 2 ? 2 : 1);
+  const names = top.map((g) => '「' + taskName(g.id) + '」').join('和');
+  const percent = Math.round((top.reduce((sum, g) => sum + g.ms, 0) * 100) / matched.value);
+  const kinds = new Map<string, number>();
+  for (const segment of result.value.segments) {
+    if (
+      top.some((g) => g.id === segment.task) &&
+      behavior[segment.kind] &&
+      segment.kind !== 'unknown'
+    )
+      kinds.set(segment.kind, (kinds.get(segment.kind) ?? 0) + segment.ms);
+  }
+  const main = [...kinds].sort((a, b) => b[1] - a[1])[0];
+  return (
+    names +
+    '占已匹配时间的 ' +
+    percent +
+    '%' +
+    (main ? '，以' + behavior[main[0]] + '为主' : '') +
+    '。'
+  );
+});
+function markEdited() {
+  if (running && !replacing) running.changed = true;
+}
+function enter() {
+  // Returning to the tab must never cancel a job or retry a paid request.
+  if (
+    running ||
+    changing.value ||
+    result.value ||
+    failure.value ||
+    setup.value ||
+    devices.value.length > 1
+  )
+    return;
+  return analyze();
+}
+const hasResult = computed(() => !!result.value);
+defineExpose({
+  enter,
+  markEdited,
+  analyze,
+  cancel,
+  commitTime,
+  status,
+  changing,
+  canAnalyze,
+  hasResult,
+  summary,
+  failure,
+});
 </script>
 <template>
   <div v-if="reviewRange" class="analysis">
@@ -647,71 +715,15 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
         }}
         <ChevronDown :size="14" />
       </button>
-      <select v-if="devices.length > 1" v-model="device" :disabled="!!status" aria-label="选择 Mac">
+      <select
+        v-if="active && devices.length > 1"
+        v-model="device"
+        :disabled="!!status"
+        aria-label="选择 Mac"
+      >
         <option value="">选择 Mac</option>
         <option v-for="d in devices" :key="d.id" :value="d.id">Mac · {{ d.id.slice(0, 6) }}</option>
       </select>
-      <span v-if="status" role="status"
-        >{{ status
-        }}<template v-if="progress?.total">
-          · {{ progress.completed }}/{{ progress.total }} 批
-          <template v-if="progress.deadline">· 最多剩余 {{ timeLeft }}</template></template
-        ></span
-      >
-      <a v-else-if="setup" :href="settingsUrl" target="_blank" rel="noopener">查看设置 ↗</a>
-      <template v-else-if="result">
-        <span
-          v-if="result.segments && !preview && !unchanged && !failure"
-          class="accent"
-          role="status"
-          >已填入建议，保存后生效</span
-        >
-        <span v-if="unchanged && !preview" role="status">AI 建议与当前比例一致</span>
-        <button type="button" class="accent" @click="details = !details">
-          <Sparkles :size="14" /> {{ details ? '收起依据' : '查看分析依据' }}</button
-        ><button v-if="!preview" type="button" :disabled="reviewLocked || changing" @click="undo">
-          <Undo2 :size="14" /> 撤销
-        </button></template
-      >
-    </div>
-    <div v-if="status && progress?.total" class="analysis-progress">
-      <progress :value="progress.completed" :max="progress.total" aria-label="已完成分析批次" />
-      <span
-        >{{
-          progress.attempts > 1 ? '单批已重试 ' + (progress.attempts - 1) + ' 次 · ' : ''
-        }}可稍后查看，分析将在后台继续</span
-      >
-    </div>
-    <div v-if="!status && (partial || retryJob) && progress" class="evidence partial">
-      <strong
-        >{{ partial ? '部分分析完成' : '分析未完成' }} · {{ progress.completed }}/{{
-          progress.total
-        }}
-        批</strong
-      >
-      <div v-if="progress.incompleteUpload">
-        {{ progress.selective ? '部分对话未上传' : '上传未完成，剩余数量未知' }}
-      </div>
-      <div v-else-if="progress.reason === 'missing'">部分对话已变化或缺失，已跳过</div>
-      <div v-for="(range, i) in progress.ranges" :key="i">
-        {{ display(range.start) }} – {{ fields(range.end).slice(11) }} ·
-        {{ range.error === 'model_timeout' ? '模型响应超时' : (errors[range.error] ?? '未完成') }} ·
-        尝试 {{ range.attempts }} 次
-      </div>
-      <div v-if="retryJob" class="line">
-        <span
-          >{{
-            progress.selective ? '仅补传未完成片段' : '旧版 Mac 会重传本轮过滤后的对话'
-          }}，补算可能产生费用</span
-        >
-        <NButton size="small" :disabled="reviewLocked" @click="resume(retryJob, true)"
-          >仅重试失败部分</NButton
-        >
-      </div>
-    </div>
-    <div v-if="failure && !editing" class="line failure" role="alert">
-      <span>{{ failure }}。本次未调整比例。</span>
-      <button v-if="canAnalyze" type="button" @click="analyze">重新分析</button>
     </div>
     <div v-if="editing" class="line">
       <label>开始 <input v-model="from" type="datetime-local" /></label>
@@ -721,116 +733,217 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
       <span>北京时间</span
       ><NButton size="small" :disabled="reviewLocked" @click="commitTime">应用时间</NButton>
     </div>
-    <div v-if="preview && result && !status" class="evidence suggestion" role="status">
-      <strong>{{ missing.length ? '发现可能漏选的任务' : '以下为建议，当前比例未变' }}</strong>
-      <div v-for="g in conflicts" :key="g.id ?? ''">
-        {{ [...g.labels].join('、') }} 都计入了「{{ taskName(g.id) }}」，请核对。
-      </div>
-      <div v-if="!conflicts.length && result.ambiguous">
-        多个目录归到了同一任务，请核对会话用途。
-      </div>
-      <div v-else-if="!conflicts.length && result.unverified">
-        部分会话的归属不确定，可在「查看分析依据」里改选任务。
-      </div>
-      <div v-if="result.segments">
-        已匹配 {{ minutes(matched) }} / {{ minutes(result.total) }}，按已匹配权重分配未锁定的时间。
-      </div>
-      <div v-for="task in missing" :key="task.id">{{ task.title }} · {{ basis(task.id) }}</div>
-      <div v-if="proposal" class="line proposal">
-        <span>{{ proposal.rows.map((t) => t.title + ' ' + t.percent + '%').join(' · ') }}</span>
-        <button
-          v-if="
-            missing.length &&
-            session.pending &&
-            result.segments &&
-            suggest(session.pending, allocationDraft, result.segments, [])
-          "
-          type="button"
-          :disabled="reviewLocked"
-          @click="accept(false)"
-        >
-          忽略漏选并应用
-        </button>
-        <NButton size="small" type="primary" :disabled="reviewLocked" @click="accept(true)">{{
-          missing.length ? '加入并应用' : partial ? '应用当前建议' : '应用建议'
-        }}</NButton>
-      </div>
-      <span v-else>未锁定任务缺少线索，已保留当前分配</span>
-    </div>
-    <div v-if="result && details" class="evidence">
-      <template v-if="result.segments">
-        <div><strong>各任务的估算依据</strong> · 分钟数为分摊前的权重</div>
-        <div v-for="g in breakdown" :key="g.id ?? ''">
-          <strong>{{ taskName(g.id) }}</strong> · {{ [...g.labels].join('、') }} ·
-          {{ minutes(g.ms) }}
-          <span v-if="g.study"> · 含连续阅读推算 {{ minutes(g.study) }}</span>
-          <span v-if="g.commands"> · {{ g.commands }} 次短指令或确认</span>
-          <span v-if="g.recovered"> · 同一会话补回 {{ g.recovered }} 条</span>
+
+    <template v-if="active">
+      <div v-if="status" class="analysis-progress" role="status">
+        <div class="line">
+          <strong>{{ status }}</strong>
+          <span v-if="progress?.total"
+            >{{ progress.completed }}/{{ progress.total }} 批
+            <template v-if="progress.deadline">· 最多剩余 {{ timeLeft }}</template></span
+          >
         </div>
-        <div class="muted">以下为分析时的统计，AI 后台执行时长不单独累加。</div>
-      </template>
-      <div>
-        交互线索 {{ minutes(result.direct) }} · 上下文推断 {{ minutes(result.inferred) }} ·
-        <template v-if="result.segments"
-          >未匹配工作 {{ minutes(result.unmatched ?? 0) }} · 无消息间隙</template
-        ><template v-else>按比例分摊</template> {{ minutes(result.shared) }}
-      </div>
-      <div class="muted">
-        {{ result.interactions }} 次匹配 · 线索覆盖
-        {{ Math.round(((result.direct + result.inferred) / result.total) * 100) }}% ·
-        {{ result.used.join('、') }}
-        {{ result.fallback ? '· 已切换备用配置' : '' }}
-        {{ result.legacy ? '· 旧会话缺少暂停明细' : '' }}
-      </div>
-      <template v-if="result.segments">
-        <label v-if="rows.length > 1"
-          ><input v-model="remember" type="checkbox" :disabled="changing" />
-          记住会话用途，同步修改本会话中归到同一任务的片段（立即保存）</label
+        <progress
+          v-if="progress?.total"
+          :value="progress.completed"
+          :max="progress.total"
+          aria-label="已完成分析批次"
+        />
+        <progress v-else aria-label="正在准备分析" />
+        <span
+          ><template v-if="progress && progress.attempts > 1"
+            >单批已重试 {{ progress.attempts - 1 }} 次 · </template
+          >可稍后查看，分析将在后台继续</span
         >
-        <a :href="settingsUrl + '#focus-mappings'" target="_blank" rel="noopener">管理项目映射 ↗</a>
-        <div v-for="(seg, i) in result.segments" :key="i" class="line segment">
+      </div>
+      <div v-else-if="setup" class="line">
+        <a :href="settingsUrl" target="_blank" rel="noopener">查看设置 ↗</a>
+      </div>
+      <div v-else-if="result" class="analysis-result">
+        <div class="line">
+          <span class="result-title" role="status"
+            ><CircleCheck :size="19" aria-hidden="true" />
+            <strong>{{ partial ? '部分分析完成' : '分析完成' }}</strong>
+            <template v-if="result.interactions">
+              · 已匹配 {{ result.interactions }} 次交互</template
+            >
+          </span>
+          <button
+            v-if="backup && !preview"
+            type="button"
+            :disabled="reviewLocked || changing"
+            @click="undo"
+          >
+            <Undo2 :size="14" /> 撤销
+          </button>
+          <button type="button" :aria-expanded="details" @click="details = !details">
+            {{ details ? '收起依据' : '查看分析依据'
+            }}<component :is="details ? ChevronDown : ChevronRight" :size="14" />
+          </button>
+        </div>
+        <div v-if="!partial" class="finished"></div>
+        <span v-if="unchanged && !preview" role="status">AI 建议与当前比例一致</span>
+      </div>
+      <div v-else-if="!canAnalyze && !failure" role="status">请检查时长并解锁需要分配的任务。</div>
+      <div v-if="!status && (partial || retryJob) && progress" class="evidence partial">
+        <strong
+          >{{ partial ? '部分分析完成' : '分析未完成' }} · {{ progress.completed }}/{{
+            progress.total
+          }}
+          批</strong
+        >
+        <div v-if="progress.incompleteUpload">
+          {{ progress.selective ? '部分对话未上传' : '上传未完成，剩余数量未知' }}
+        </div>
+        <div v-else-if="progress.reason === 'missing'">部分对话已变化或缺失，已跳过</div>
+        <div v-for="(range, i) in progress.ranges" :key="i">
+          {{ display(range.start) }} – {{ fields(range.end).slice(11) }} ·
+          {{ range.error === 'model_timeout' ? '模型响应超时' : (errors[range.error] ?? '未完成') }}
+          · 尝试 {{ range.attempts }} 次
+        </div>
+        <div v-if="retryJob" class="line">
           <span
-            >{{ display(seg.at).slice(6) }}–{{ display(seg.end).slice(6) }} · {{ seg.label }} · 会话
-            {{ seg.thread.slice(0, 6) }} · 以{{ behavior[seg.kind] }}为主 · {{ seg.count }} 次 ·
-            {{ minutes(seg.ms) }}{{ seg.mapping ? ' · ' + mappingLabels[seg.mapping] : '' }}</span
+            >{{
+              progress.selective ? '仅补传未完成片段' : '旧版 Mac 会重传本轮过滤后的对话'
+            }}，补算可能产生费用</span
+          >
+          <NButton size="small" :disabled="reviewLocked" @click="resume(retryJob, true)"
+            >仅重试失败部分</NButton
+          >
+        </div>
+      </div>
+      <div v-if="failure && !editing" class="line failure" role="alert">
+        <span>{{ failure }}。本次未调整比例。</span>
+        <button v-if="canAnalyze" type="button" @click="analyze">重新分析</button>
+      </div>
+      <div v-if="preview && result && !status" class="evidence suggestion" role="status">
+        <strong v-if="manuallyEdited"
+          >{{ partial ? '部分分析完成' : 'AI 分析已完成' }}，已保留你的手动调整</strong
+        >
+        <strong v-else>{{
+          missing.length ? '发现可能漏选的任务' : '以下为建议，当前比例未变'
+        }}</strong>
+        <div v-for="g in conflicts" :key="g.id ?? ''">
+          {{ [...g.labels].join('、') }} 都计入了「{{ taskName(g.id) }}」，请核对。
+        </div>
+        <div v-if="!conflicts.length && result.ambiguous">
+          多个目录归到了同一任务，请核对会话用途。
+        </div>
+        <div v-else-if="!conflicts.length && result.unverified">
+          部分会话的归属不确定，可在「查看分析依据」里改选任务。
+        </div>
+        <div v-if="result.segments && (!manuallyEdited || partial || result.unverified)">
+          已匹配 {{ minutes(matched) }} /
+          {{ minutes(result.total) }}，按已匹配权重分配未锁定的时间。
+        </div>
+        <div v-for="task in missing" :key="task.id">{{ task.title }} · {{ basis(task.id) }}</div>
+        <NButton
+          v-if="!result.segments"
+          size="small"
+          type="primary"
+          :disabled="reviewLocked"
+          @click="acceptLegacy(result)"
+          >应用建议</NButton
+        >
+        <div v-else-if="proposal" class="line proposal">
+          <span>{{ proposal.rows.map((t) => t.title + ' ' + t.percent + '%').join(' · ') }}</span>
+          <button
+            v-if="
+              missing.length &&
+              session.pending &&
+              result.segments &&
+              suggest(session.pending, allocationDraft, result.segments, [])
+            "
+            type="button"
+            :disabled="reviewLocked"
+            @click="accept(false)"
+          >
+            忽略漏选并应用
+          </button>
+          <NButton size="small" type="primary" :disabled="reviewLocked" @click="accept(true)">{{
+            missing.length ? '加入并应用' : partial ? '应用当前建议' : '应用建议'
+          }}</NButton>
+        </div>
+        <span v-else>未锁定任务缺少线索，已保留当前分配</span>
+      </div>
+      <div v-if="result && details && !status" class="evidence">
+        <template v-if="result.segments">
+          <div><strong>各任务的估算依据</strong> · 分钟数为分摊前的权重</div>
+          <div v-for="g in breakdown" :key="g.id ?? ''">
+            <strong>{{ taskName(g.id) }}</strong> · {{ [...g.labels].join('、') }} ·
+            {{ minutes(g.ms) }}
+            <span v-if="g.study"> · 含连续阅读推算 {{ minutes(g.study) }}</span>
+            <span v-if="g.commands"> · {{ g.commands }} 次短指令或确认</span>
+            <span v-if="g.recovered"> · 同一会话补回 {{ g.recovered }} 条</span>
+          </div>
+          <div class="muted">以下为分析时的统计，AI 后台执行时长不单独累加。</div>
+        </template>
+        <div>
+          交互线索 {{ minutes(result.direct) }} · 上下文推断 {{ minutes(result.inferred) }} ·
+          <template v-if="result.segments"
+            >未匹配工作 {{ minutes(result.unmatched ?? 0) }} · 无消息间隙</template
+          ><template v-else>按比例分摊</template> {{ minutes(result.shared) }}
+        </div>
+        <div class="muted">
+          {{ result.interactions }} 次匹配 · 线索覆盖
+          {{ Math.round(((result.direct + result.inferred) / result.total) * 100) }}% ·
+          {{ result.used.join('、') }}
+          {{ result.fallback ? '· 已切换备用配置' : '' }}
+          {{ result.legacy ? '· 旧会话缺少暂停明细' : '' }}
+        </div>
+        <template v-if="result.segments">
+          <label v-if="rows.length > 1"
+            ><input v-model="remember" type="checkbox" :disabled="changing" />
+            记住会话用途，同步修改本会话中归到同一任务的片段（立即保存）</label
+          >
+          <a :href="settingsUrl + '#focus-mappings'" target="_blank" rel="noopener"
+            >管理项目映射 ↗</a
+          >
+          <div v-for="(seg, i) in result.segments" :key="i" class="line segment">
+            <span
+              >{{ display(seg.at).slice(6) }}–{{ display(seg.end).slice(6) }} · {{ seg.label }} ·
+              会话 {{ seg.thread.slice(0, 6) }} · 以{{ behavior[seg.kind] }}为主 ·
+              {{ seg.count }} 次 · {{ minutes(seg.ms)
+              }}{{ seg.mapping ? ' · ' + mappingLabels[seg.mapping] : '' }}</span
+            >
+            <select
+              v-if="rows.length > 1"
+              aria-label="纠正本段任务"
+              :disabled="changing || reviewLocked || !!status"
+              :value="seg.task ?? ''"
+              @change="correctSegment(seg, $event)"
+            >
+              <option v-if="!rows.some((t) => t.id === seg.task)" :value="seg.task ?? ''" disabled>
+                {{ taskName(seg.task) }}
+              </option>
+              <option v-for="t in rows" :key="t.id" :value="t.id">{{ t.title }}</option>
+            </select>
+            <span v-else>{{ taskName(seg.task) }}</span>
+          </div>
+        </template>
+        <div v-for="p in result.segments ? [] : result.projects" :key="p.ref" class="line">
+          <span
+            >{{ p.label || '未命名项目' }} →
+            {{
+              rows
+                .filter((r) => p.weights[r.id])
+                .map((r) => r.title)
+                .join('、')
+            }}</span
           >
           <select
-            v-if="rows.length > 1"
-            aria-label="纠正本段任务"
             :disabled="changing || reviewLocked || !!status"
-            :value="seg.task ?? ''"
-            @change="correctSegment(seg, $event)"
+            aria-label="纠正项目对应关系"
+            :value="'-'"
+            @change="correct(p, $event)"
           >
-            <option v-if="!rows.some((t) => t.id === seg.task)" :value="seg.task ?? ''" disabled>
-              {{ taskName(seg.task) }}
-            </option>
-            <option v-for="t in rows" :key="t.id" :value="t.id">{{ t.title }}</option>
+            <option value="-" disabled>纠正并记住</option>
+            <option v-for="r in rows" :key="r.id" :value="r.id">{{ r.title }}</option>
+            <option value="">取消记忆</option>
           </select>
-          <span v-else>{{ taskName(seg.task) }}</span>
         </div>
-      </template>
-      <div v-for="p in result.segments ? [] : result.projects" :key="p.ref" class="line">
-        <span
-          >{{ p.label || '未命名项目' }} →
-          {{
-            rows
-              .filter((r) => p.weights[r.id])
-              .map((r) => r.title)
-              .join('、')
-          }}</span
-        >
-        <select
-          :disabled="changing || reviewLocked || !!status"
-          aria-label="纠正项目对应关系"
-          :value="'-'"
-          @change="correct(p, $event)"
-        >
-          <option value="-" disabled>纠正并记住</option>
-          <option v-for="r in rows" :key="r.id" :value="r.id">{{ r.title }}</option>
-          <option value="">取消记忆</option>
-        </select>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 <style scoped>
@@ -842,7 +955,7 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
 }
 .analysis-progress progress {
   width: 100%;
-  height: 7px;
+  height: 5px;
   accent-color: #178777;
 }
 .analysis .partial {
@@ -854,16 +967,17 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
   line-height: 1.6;
 }
 
-.proposal > span {
-  flex-basis: 100%;
-}
-.proposal {
+.line.proposal {
   justify-content: flex-end;
+  padding: 3px 0 0;
+}
+.proposal > span {
+  overflow-wrap: anywhere;
 }
 .evidence.suggestion {
   background: #e8f7f3;
   color: #136253;
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 .segment {
   border-top: 1px solid var(--line);
@@ -875,7 +989,7 @@ const conflicts = computed(() => breakdown.value.filter((g) => g.id && g.labels.
 .analysis {
   font-size: 13px;
   color: var(--muted);
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 .line {
   display: flex;
@@ -907,8 +1021,7 @@ button:not(.n-button) {
   padding: 0;
   color: inherit;
 }
-button:not(.n-button):hover,
-.accent {
+button:not(.n-button):hover {
   color: #127665;
 }
 .evidence {
@@ -926,5 +1039,64 @@ input {
   background: var(--surface);
   border-radius: 6px;
   padding: 5px;
+}
+
+.analysis-progress,
+.analysis-result {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+.line strong {
+  color: var(--heading);
+  font-size: 14px;
+}
+.result-title {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.result-title svg {
+  color: white;
+  fill: #69a885;
+}
+.finished {
+  background: #82b99b;
+  border-radius: 5px;
+  height: 5px;
+  margin: 5px 0 8px;
+}
+.analysis-progress progress {
+  border: none;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.analysis-progress progress::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+.analysis-progress progress::-webkit-progress-value {
+  background: #69a885;
+  border-radius: 5px;
+}
+.analysis-progress progress:indeterminate {
+  appearance: auto;
+}
+@media (max-width: 639px) {
+  .analysis-result .line {
+    gap: 4px 10px;
+    justify-content: flex-end;
+  }
+  .result-title {
+    flex-basis: 100%;
+  }
+  .analysis-progress,
+  .analysis-result {
+    margin: 0;
+  }
+  .analysis-result .line {
+    padding-block: 0;
+  }
+  .finished {
+    margin-bottom: 0;
+  }
 }
 </style>
