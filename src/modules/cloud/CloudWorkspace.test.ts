@@ -331,7 +331,8 @@ describe('筛选本地记忆', () => {
       if (path === '/reading') await click('查找和筛选题目');
       expect(button('手撕代码').getAttribute('aria-pressed')).toBe('true');
       expect(button('排序').textContent).toContain('出现次数');
-      expect(document.querySelector('.filter-condition-row')?.textContent).toContain('腾讯');
+      expect(button('筛选公司').textContent).toContain('腾讯');
+      expect(!!document.querySelector('.filter-condition-row')).toBe(path === '/reading');
       expect(document.querySelector('mark')?.textContent).toBe('并发');
       expect(readFilterPreferences()).toEqual(saved());
     },
@@ -365,6 +366,7 @@ describe('筛选本地记忆', () => {
     await leaveAndSave();
     await router.push('/questions');
     await settle();
+    await click('筛选整理状态');
     await click('清除筛选');
     expect(readFilterPreferences()).toEqual({
       search: '',
@@ -516,7 +518,7 @@ describe('云端题库界面', () => {
     expect(wrapper.text()).toContain(q.title);
     expect(wrapper.text()).not.toContain('分类请求失败');
   });
-  it('公司筛选和条件标签均按ID工作，停用公司仍可筛选', async () => {
+  it('公司筛选可原位清除或重新选择，停用公司仍可筛选', async () => {
     catalogState.value = { revision: 0, items: [{ ...company, enabled: false, aliases: [] }] };
     await click('筛选公司');
     expect(document.querySelector<HTMLInputElement>('[aria-label="搜索筛选公司"]')).toBe(
@@ -524,9 +526,17 @@ describe('云端题库界面', () => {
     );
     await click('腾讯');
     expect(router.currentRoute.value.query.company).toBe(company.id);
-    expect(document.querySelector('.filter-condition-row')?.textContent).toContain('腾讯');
+    expect(document.querySelector('.filter-condition-row')).toBeNull();
+    expect(button('筛选公司').textContent).toContain('腾讯');
+    expect(button('移除公司筛选').closest('.filter-tools-row')).toBeTruthy();
+    await click('移除公司筛选');
+    expect(router.currentRoute.value.query).toEqual({ search: '并发' });
+    expect(document.activeElement).toBe(button('筛选公司'));
+    expect(button('移除公司筛选')).toBeUndefined();
     expect(button('筛选公司').getAttribute('aria-expanded')).toBe('false');
-    await click('编辑公司筛选：腾讯');
+    await click('筛选公司');
+    await click('腾讯');
+    await click('筛选公司');
     expect(button('筛选公司').getAttribute('aria-expanded')).toBe('true');
     await click('全部公司');
     expect(router.currentRoute.value.query.company).toBeUndefined();
@@ -554,19 +564,24 @@ describe('云端题库界面', () => {
     expect(button('筛选公司').getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(button('筛选公司'));
   });
-  it('关键词标签聚焦并全选搜索，删除条件与URL历史变化同步', async () => {
-    await click('编辑关键词筛选：并发');
-    const search = document.querySelector<HTMLInputElement>('.filter-search-input input')!;
-    expect(document.activeElement).toBe(search);
-    expect(search.selectionStart).toBe(0);
-    expect(search.selectionEnd).toBe(2);
-    await click('移除关键词筛选');
+  it('关键词、掌握程度和整理状态都在原位显示和清除，保留分类排序', async () => {
+    expect(document.querySelector('.filter-condition-row')).toBeNull();
+    await click('清除搜索关键词');
     expect(router.currentRoute.value.query.search).toBeUndefined();
     expect(document.querySelector('.filter-condition-row')).toBeNull();
     await router.replace('/questions?mastery=熟练&organized=true&category=算法&sort=updated');
     await settle();
-    expect(document.querySelector('.filter-condition-row')?.textContent).toContain('熟练');
-    expect(document.querySelector('.filter-condition-row')?.textContent).toContain('已整理');
+    expect(document.querySelector('.filter-condition-row')).toBeNull();
+    expect(button('筛选掌握程度').textContent).toContain('熟练');
+    expect(button('筛选整理状态').textContent).toContain('已整理');
+    expect(button('移除排序筛选')).toBeUndefined();
+    await click('移除整理状态筛选');
+    expect(router.currentRoute.value.query).toEqual({
+      mastery: '熟练',
+      category: '算法',
+      sort: 'updated',
+    });
+    expect(document.querySelector('.filter-count')?.textContent).toBe('1');
     expect(button('算法练习').getAttribute('aria-pressed')).toBe('true');
     expect(button('排序').textContent).toContain('最近更新');
   });
@@ -598,6 +613,7 @@ describe('云端题库界面', () => {
     );
     await settle();
     const before = vi.mocked(cloud.list).mock.calls.length;
+    await click('筛选整理状态');
     await click('清除筛选');
     expect(router.currentRoute.value.query).toEqual({
       category: '手撕',

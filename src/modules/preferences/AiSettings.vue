@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import {
   NButton,
+  NDropdown,
+  NPopover,
   NInput,
   NSelect,
   type SelectInst,
@@ -12,15 +14,17 @@ import {
   useDialog,
 } from 'naive-ui';
 import {
-  Sparkles,
-  ArrowUp,
-  ArrowDown,
+  Sparkle,
+  Info,
+  LockKeyhole,
+  Ellipsis,
   GripVertical,
   Plus,
   RefreshCw,
   PlugZap,
   CheckCircle2,
 } from 'lucide-vue-next';
+import AiProviderIcon from './AiProviderIcon.vue';
 import { ApiError, request } from '@/shared/api/http';
 
 type Config = {
@@ -42,6 +46,9 @@ const message = useMessage(),
 const editing = ref<Config>();
 const show = ref(false);
 const dragged = ref('');
+const dropTarget = ref('');
+const testing = ref('');
+const primary = computed(() => configs.value.find((c) => c.enabled && c.approved)?.id);
 const empty = () => ({
   name: '',
   baseUrl: 'https://api.openai.com/v1',
@@ -126,7 +133,7 @@ async function probe(kind: 'models' | 'test') {
     if (controller.signal.aborted) return;
     notice.value =
       e instanceof ApiError && e.status === 404
-        ? '当前后端尚未支持此操作，请使用已保存配置旁的「测试」。'
+        ? '当前后端尚未支持此操作，请使用已保存配置旁的「测试连接」。'
         : e instanceof Error
           ? e.message
           : '请求失败，请稍后重试';
@@ -151,12 +158,12 @@ async function load() {
   }
 }
 onMounted(load);
-async function run(action: () => Promise<void>) {
+async function run(action: () => Promise<void>, reload = true) {
   if (busy.value) return;
   busy.value = true;
   try {
     await action();
-    await load();
+    if (reload) await load();
   } catch (e) {
     message.error(e instanceof Error ? e.message : '操作失败');
   } finally {
@@ -231,9 +238,14 @@ function remove(row: Config) {
 }
 function test(row: Config) {
   void run(async () => {
-    const r = await request<{ ms: number }>(base + '/' + row.id + '/test', { method: 'POST' });
-    message.success('连接成功 · ' + r.ms + ' ms');
-  });
+    testing.value = row.id;
+    try {
+      const r = await request<{ ms: number }>(base + '/' + row.id + '/test', { method: 'POST' });
+      message.success(row.name + ' 连接成功 · ' + r.ms + ' ms');
+    } finally {
+      testing.value = '';
+    }
+  }, false);
 }
 function move(id: string, to: number) {
   const ids = configs.value.map((c) => c.id),
@@ -245,66 +257,134 @@ function move(id: string, to: number) {
     await request(base + '/order', { method: 'PUT', body: JSON.stringify({ ids }) });
   });
 }
+function menu(row: Config, index: number) {
+  return [
+    { key: 'edit', label: '编辑' },
+    ...(row.enabled && row.approved && row.id !== primary.value
+      ? [{ key: 'primary', label: '设为首选' }]
+      : []),
+    ...(index > 0 ? [{ key: 'up', label: '上移' }] : []),
+    ...(index < configs.value.length - 1 ? [{ key: 'down', label: '下移' }] : []),
+    { key: 'remove', label: '删除', props: { style: { color: 'var(--danger)' } } },
+  ];
+}
+function choose(key: string, row: Config, index: number) {
+  if (busy.value) return;
+  if (key === 'edit') edit(row);
+  if (key === 'remove') remove(row);
+  if (key === 'primary') move(row.id, 0);
+  if (key === 'up') move(row.id, index - 1);
+  if (key === 'down') move(row.id, index + 1);
+}
+function startDrag(event: DragEvent, id: string) {
+  dragged.value = id;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    const row = (event.currentTarget as HTMLElement).closest('.config');
+    if (row) event.dataTransfer.setDragImage(row, 12, row.clientHeight / 2);
+  }
+}
+function endDrag() {
+  dragged.value = '';
+  dropTarget.value = '';
+}
+function dropAt(index: number) {
+  if (dragged.value) move(dragged.value, index);
+  endDrag();
+}
 </script>
 <template>
-  <section class="ai-card">
-    <header>
-      <h2><Sparkles :size="19" />AI 模型管理</h2>
+  <section id="ai-models" class="ai-card" aria-labelledby="ai-title">
+    <header class="ai-header">
+      <h2 id="ai-title">
+        <Sparkle :size="20" aria-hidden="true" />AI 模型管理
+        <NPopover
+          trigger="click"
+          placement="bottom-start"
+          :style="{ maxWidth: 'min(320px, 85vw)' }"
+        >
+          <template #trigger
+            ><button class="info" type="button" aria-label="查看模型调用说明">
+              <Info :size="18" /></button
+          ></template>
+          按顺序调用已启用的模型，失败时尝试下一项。拖动左侧手柄或使用更多菜单调整优先级。密钥在服务端加密保存。
+        </NPopover>
+      </h2>
       <NButton type="primary" :disabled="busy || failed || loading" @click="edit()"
         ><Plus :size="16" /> 添加密钥</NButton
       >
     </header>
-    <p class="muted">按顺序调用已启用的模型，失败时尝试下一项。密钥在服务端加密保存。</p>
-    <div v-if="loading" role="status">正在读取模型配置…</div>
+    <div v-if="loading && !configs.length" role="status">正在读取模型配置…</div>
     <div v-else-if="failed" role="alert">
       暂时无法读取模型配置，请确认后端已支持 AI 服务。 <NButton text @click="load">重试</NButton>
     </div>
     <p v-else-if="!configs.length" class="empty muted">还没有模型配置，可添加 OpenAI 兼容服务。</p>
-    <div
-      v-for="(row, i) in configs"
-      :key="row.id"
-      class="config"
-      :draggable="!busy"
-      @dragstart="dragged = row.id"
-      @dragend="dragged = ''"
-      @dragover.prevent
-      @drop.prevent="move(dragged, i)"
-    >
-      <GripVertical class="muted" :size="16" />
-      <div class="desc">
-        <b>{{ row.name }}</b>
-        <small>{{
-          configs.find((c) => c.enabled)?.id === row.id ? '首选' : row.enabled ? '备用' : '已停用'
-        }}</small>
-        <div>{{ row.model }} · ••••{{ row.last4 }}</div>
-        <div class="muted">{{ row.baseUrl }}</div>
-      </div>
-      <NSwitch
-        :value="row.enabled"
-        :aria-label="'启用' + row.name"
-        :disabled="busy"
-        @update:value="toggle(row)"
-      />
-      <div class="actions">
-        <NButton
-          quaternary
-          size="small"
-          aria-label="上移"
-          :disabled="busy || !i"
-          @click="move(row.id, i - 1)"
-          ><ArrowUp :size="15"
-        /></NButton>
-        <NButton
-          quaternary
-          size="small"
-          aria-label="下移"
-          :disabled="busy || i === configs.length - 1"
-          @click="move(row.id, i + 1)"
-          ><ArrowDown :size="15"
-        /></NButton>
-        <NButton text :disabled="busy || !row.enabled" @click="test(row)">测试</NButton>
-        <NButton text :disabled="busy" @click="edit(row)">编辑</NButton>
-        <NButton text :disabled="busy" @click="remove(row)">删除</NButton>
+    <div v-else class="model-list">
+      <div
+        v-for="(row, i) in configs"
+        :key="row.id"
+        class="config"
+        :class="{
+          dragging: dragged === row.id,
+          target: dropTarget === row.id && dragged !== row.id,
+        }"
+        @dragover.prevent="dragged && (dropTarget = row.id)"
+        @drop.prevent="dropAt(i)"
+      >
+        <span
+          class="grip"
+          :draggable="!busy && configs.length > 1"
+          title="拖动调整优先级"
+          aria-hidden="true"
+          @dragstart="startDrag($event, row.id)"
+          @dragend="endDrag"
+        >
+          <GripVertical :size="19" />
+        </span>
+        <AiProviderIcon :base-url="row.baseUrl" />
+        <div class="desc">
+          <div class="name-line">
+            <strong :title="row.name">{{ row.name }}</strong>
+            <span class="badge" :class="{ primary: row.id === primary }">{{
+              row.id === primary
+                ? '首选'
+                : !row.approved
+                  ? '待确认'
+                  : row.enabled
+                    ? '备用'
+                    : '已停用'
+            }}</span>
+          </div>
+          <div class="model" :title="row.model">{{ row.model }}</div>
+        </div>
+        <div class="key-tail" :aria-label="'密钥尾号 ' + row.last4">
+          <LockKeyhole :size="16" aria-hidden="true" />•••• {{ row.last4 }}
+        </div>
+        <div class="model-actions">
+          <NButton
+            class="test"
+            :loading="testing === row.id"
+            :disabled="busy || !row.enabled || !row.approved"
+            @click="test(row)"
+            >测试连接</NButton
+          >
+          <NSwitch
+            :value="row.enabled"
+            :aria-label="'启用' + row.name"
+            :disabled="busy"
+            @update:value="toggle(row)"
+          />
+          <NDropdown
+            placement="bottom-end"
+            trigger="click"
+            :options="menu(row, i)"
+            @select="(key: string) => choose(key, row, i)"
+          >
+            <NButton quaternary circle :disabled="busy" :aria-label="row.name + ' 的更多操作'"
+              ><Ellipsis :size="20" class="muted"
+            /></NButton>
+          </NDropdown>
+        </div>
       </div>
     </div>
     <NModal
@@ -425,46 +505,247 @@ function move(id: string, to: number) {
 <style scoped>
 .ai-card {
   margin: 16px 0;
-  padding: 24px;
+  padding: 22px 24px 12px;
+  scroll-margin-top: 16px;
   border: 1px solid var(--line);
   background: var(--surface);
-  border-radius: 10px;
+  border-radius: 12px;
+  container-type: inline-size;
 }
 header,
 h2,
-.config,
-.actions {
+.actions,
+.name-line,
+.key-tail,
+.model-actions {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
 }
 header {
   justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ai-header {
+  margin-bottom: 12px;
 }
 h2 {
   font-size: 18px;
+  color: var(--heading);
   margin: 0;
+  gap: 8px;
+}
+.info,
+.grip {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #898990;
+}
+.info {
+  height: 28px;
+  width: 26px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.info:hover {
+  background: var(--surface-2);
+  color: var(--heading);
+}
+.grip {
+  height: 44px;
+  user-select: none;
+}
+.grip[draggable='true'] {
+  cursor: grab;
+}
+.grip[draggable='false'] {
+  opacity: 0.45;
 }
 .config {
-  padding: 15px 0;
+  display: grid;
+  grid-template-columns: 20px 44px minmax(0, 1.6fr) minmax(112px, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  padding: 17px 0;
+}
+.config + .config {
   border-top: 1px solid var(--line);
 }
-.desc {
-  flex: 1;
-  min-width: 165px;
-  overflow-wrap: anywhere;
+.dragging {
+  opacity: 0.5;
 }
-.desc div {
-  font-size: 13px;
-}
-.actions {
-  gap: 14px;
-}
-small {
+.target {
   background: var(--surface-2);
-  padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: 8px;
+}
+.desc,
+.name-line {
+  min-width: 0;
+}
+.name-line strong,
+.model {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.name-line strong {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--heading);
+}
+.badge {
+  flex: none;
+  padding: 2px 9px;
+  line-height: 18px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.primary {
+  background: #e4f7ef;
+  color: #086856;
+  font-weight: 600;
+}
+.model {
+  margin-top: 4px;
+  font-size: 14px;
+  color: #575960;
+  line-height: 1.45;
+}
+.key-tail {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  gap: 9px;
+}
+.key-tail svg {
+  color: var(--muted);
+}
+.model-actions {
+  gap: clamp(12px, 2cqw, 26px);
+}
+.test {
+  min-width: 90px;
+}
+@container (min-width: 840px) {
+  .ai-header {
+    margin: 3px 0 18px;
+  }
+  .config {
+    grid-template-columns: 20px 50px minmax(0, 1.65fr) minmax(132px, 1fr) auto;
+    padding: 21px 0;
+  }
+  .provider {
+    width: 50px;
+    height: 50px;
+    border-radius: 13px;
+  }
+  .provider :deep(svg) {
+    width: 31px;
+    height: 31px;
+  }
+  .name-line strong {
+    font-size: 17px;
+  }
+  .model,
+  .key-tail {
+    font-size: 15px;
+  }
+  .badge {
+    font-size: 13px;
+    padding: 3px 10px;
+  }
+  .test {
+    min-width: 96px;
+    font-size: 14px;
+  }
+  .model-actions {
+    gap: clamp(18px, 2.6cqw, 34px);
+  }
+}
+@container (max-width:720px) {
+  .config {
+    grid-template-columns: 16px 44px minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .grip,
+  .provider,
+  .model-actions {
+    grid-row: 1/3;
+  }
+  .model-actions {
+    grid-column: 4;
+    gap: 8px;
+  }
+  .key-tail {
+    grid-column: 3;
+    font-size: 12px;
+    color: var(--muted);
+    gap: 5px;
+    margin-top: 5px;
+  }
+  .key-tail svg {
+    width: 13px;
+  }
+}
+@container (max-width:525px) {
+  .config {
+    grid-template-columns: 16px 44px minmax(0, 1fr);
+    row-gap: 12px;
+  }
+  .grip,
+  .provider,
+  .model-actions {
+    grid-row: auto;
+  }
+  .key-tail {
+    grid-column: 1/3;
+    grid-row: 2;
+    margin-top: 0;
+    gap: 4px;
+  }
+  .model-actions {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+    gap: 6px;
+  }
+  .model-actions .test {
+    min-width: 0;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .name-line strong {
+    font-size: 15px;
+  }
+  .name-line {
+    gap: 6px;
+  }
+  .model {
+    font-size: 13px;
+  }
+  .ai-header {
+    margin-bottom: 4px;
+  }
+  h2 {
+    gap: 5px;
+    font-size: 16px;
+  }
+}
+@container (max-width:285px) {
+  .key-tail {
+    grid-column: 1/-1;
+  }
+  .model-actions {
+    grid-row: 3;
+    grid-column: 1/-1;
+    justify-self: stretch;
+    justify-content: space-between;
+  }
 }
 .empty {
   padding: 18px;

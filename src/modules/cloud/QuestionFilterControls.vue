@@ -120,6 +120,7 @@ defineExpose({
   <ListFilterControls
     ref="controls"
     :panel="panel"
+    :inline-clear-menu="panel ? undefined : 'organized'"
     :category="filters.category"
     :categories="categoryOptions"
     :search="filters.search"

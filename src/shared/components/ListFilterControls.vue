@@ -14,6 +14,8 @@ const props = defineProps<{
   chips: readonly ListFilterChip[];
   tools: readonly ListFilterTool[];
   panel?: boolean;
+  // When set, clear chips in place and keep the reset action in this tool's menu.
+  inlineClearMenu?: string;
 }>();
 const emit = defineEmits<{
   category: [value: string];
@@ -136,6 +138,16 @@ function editChip(key: string) {
   } else void show(key);
 }
 
+const inlineChips = computed(
+  () => new Map((props.inlineClearMenu ? props.chips : []).map((chip) => [chip.key, chip])),
+);
+
+function removeInline(key: string) {
+  void closePopovers();
+  emit('remove', key);
+  focusTool(key);
+}
+
 function clear() {
   void closePopovers();
   emit('clear');
@@ -179,67 +191,90 @@ defineExpose({ focusSearch, focusTool, closePopovers });
           </button>
         </template>
       </NInput>
-      <NPopover
+      <div
         v-for="tool in tools"
         :key="tool.key"
-        :show="open === tool.key"
-        trigger="click"
-        placement="bottom-start"
-        :show-arrow="false"
-        @update:show="updateOpen(tool.key, $event)"
+        class="filter-control"
+        :class="{ 'filter-control-inline': inlineChips.has(tool.key) }"
       >
-        <template #trigger>
-          <button
-            :ref="(element) => setElement(triggers, tool.key, element)"
-            type="button"
-            class="filter-tool"
-            :class="{ 'filter-tool-active': tool.active }"
-            :aria-label="tool.name"
-            :title="tool.label"
-            aria-haspopup="dialog"
-            :aria-expanded="open === tool.key"
-            @keydown.down.prevent="show(tool.key, $event.currentTarget as HTMLElement)"
-            @keydown.esc="open === tool.key && handleEscape($event)"
-          >
-            <component :is="tool.icon" :size="16" aria-hidden="true" />
-            <span>{{ tool.label }}</span>
-            <span v-if="tool.badge" class="filter-count">{{ tool.badge }}</span>
-            <ArrowDown v-if="tool.direction === 'down'" :size="13" aria-hidden="true" />
-            <ArrowUp v-else-if="tool.direction === 'up'" :size="13" aria-hidden="true" />
-            <ChevronDown v-else :size="13" aria-hidden="true" />
-          </button>
-        </template>
-        <div
-          :ref="(element) => setElement(panels, tool.key, element)"
-          class="question-filter-popover"
-          :class="{ 'filter-popover-scroll': (tool.options?.length ?? 0) > 7 }"
-          :style="tool.popoverWidth ? { width: tool.popoverWidth + 'px' } : undefined"
-          data-question-filter-popover
-          role="dialog"
-          aria-modal="false"
-          :aria-label="tool.name"
-          @keydown="popupKey($event, tool.key)"
+        <NPopover
+          :show="open === tool.key"
+          trigger="click"
+          placement="bottom-start"
+          :show-arrow="false"
+          @update:show="updateOpen(tool.key, $event)"
         >
-          <slot :name="'menu-' + tool.key" :select="(value: string) => choose(tool.key, value)">
-            <div v-if="tool.heading" class="filter-popover-heading">{{ tool.heading }}</div>
+          <template #trigger>
             <button
-              v-for="option in tool.options"
-              :key="option.value"
+              :ref="(element) => setElement(triggers, tool.key, element)"
               type="button"
-              class="filter-choice filter-menu-choice"
-              :aria-pressed="tool.value === option.value"
-              @click="choose(tool.key, option.value)"
+              class="filter-tool"
+              :class="{ 'filter-tool-active': tool.active }"
+              :aria-label="tool.name"
+              :title="inlineChips.get(tool.key)?.value ?? tool.label"
+              aria-haspopup="dialog"
+              :aria-expanded="open === tool.key"
+              @keydown.down.prevent="show(tool.key, $event.currentTarget as HTMLElement)"
+              @keydown.esc="open === tool.key && handleEscape($event)"
             >
-              <slot name="option" :tool="tool" :option="option"
-                ><span>{{ option.label }}</span></slot
-              >
-              <Check v-if="tool.value === option.value" :size="14" aria-hidden="true" />
+              <component :is="tool.icon" :size="16" aria-hidden="true" />
+              <span>{{ inlineChips.get(tool.key)?.value ?? tool.label }}</span>
+              <span v-if="tool.badge" class="filter-count">{{ tool.badge }}</span>
+              <ArrowDown v-if="tool.direction === 'down'" :size="13" aria-hidden="true" />
+              <ArrowUp v-else-if="tool.direction === 'up'" :size="13" aria-hidden="true" />
+              <ChevronDown v-else-if="!inlineChips.has(tool.key)" :size="13" aria-hidden="true" />
             </button>
-          </slot>
-        </div>
-      </NPopover>
+          </template>
+          <div
+            :ref="(element) => setElement(panels, tool.key, element)"
+            class="question-filter-popover"
+            :class="{ 'filter-popover-scroll': (tool.options?.length ?? 0) > 7 }"
+            :style="tool.popoverWidth ? { width: tool.popoverWidth + 'px' } : undefined"
+            data-question-filter-popover
+            role="dialog"
+            aria-modal="false"
+            :aria-label="tool.name"
+            @keydown="popupKey($event, tool.key)"
+          >
+            <slot :name="'menu-' + tool.key" :select="(value: string) => choose(tool.key, value)">
+              <div v-if="tool.heading" class="filter-popover-heading">{{ tool.heading }}</div>
+              <button
+                v-for="option in tool.options"
+                :key="option.value"
+                type="button"
+                class="filter-choice filter-menu-choice"
+                :aria-pressed="tool.value === option.value"
+                @click="choose(tool.key, option.value)"
+              >
+                <slot name="option" :tool="tool" :option="option"
+                  ><span>{{ option.label }}</span></slot
+                >
+                <Check v-if="tool.value === option.value" :size="14" aria-hidden="true" />
+              </button>
+            </slot>
+            <button
+              v-if="inlineClearMenu === tool.key && chips.length"
+              class="filter-choice filter-menu-choice filter-reset"
+              type="button"
+              @click="clear"
+            >
+              清除筛选
+            </button>
+          </div>
+        </NPopover>
+        <button
+          v-if="inlineChips.has(tool.key)"
+          type="button"
+          class="filter-inline-remove"
+          :aria-label="'移除' + inlineChips.get(tool.key)?.label + '筛选'"
+          @click="removeInline(tool.key)"
+        >
+          <X :size="14" aria-hidden="true" />
+        </button>
+      </div>
     </div>
     <ListFilterChips
+      v-if="!inlineClearMenu"
       :chips="chips"
       @edit="editChip"
       @remove="emit('remove', $event)"
@@ -292,6 +327,41 @@ defineExpose({ focusSearch, focusTool, closePopovers });
   outline: 1px solid var(--muted);
   outline-offset: -1px;
 }
+.filter-control {
+  display: contents;
+}
+.filter-control-inline {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 6px;
+  background: var(--primary-soft);
+}
+.filter-control-inline .filter-tool {
+  flex: 1;
+  padding-right: 0;
+  border-radius: 6px 0 0 6px;
+}
+.filter-control-inline .filter-tool:has(.filter-count) {
+  gap: 3px;
+  padding-left: 3px;
+}
+.filter-inline-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 6px 6px 0;
+  color: var(--muted);
+  background: transparent;
+}
+.filter-inline-remove:hover {
+  color: var(--heading);
+  background: var(--surface-2);
+}
 .filter-tool {
   display: inline-flex;
   align-items: center;
@@ -335,6 +405,7 @@ defineExpose({ focusSearch, focusTool, closePopovers });
   color: var(--text);
   font-size: 12px;
 }
+.filter-inline-remove:focus-visible,
 .filter-tool:focus-visible,
 .filter-choice:focus-visible {
   outline: 2px solid var(--primary);
@@ -374,6 +445,10 @@ defineExpose({ focusSearch, focusTool, closePopovers });
   min-height: 38px;
   padding: 6px 9px;
   text-align: left;
+}
+.filter-reset {
+  margin-top: 4px;
+  color: var(--muted);
 }
 .filter-menu-choice :deep(.mastery-badge) {
   font-size: 14px;
