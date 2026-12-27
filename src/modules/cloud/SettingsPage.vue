@@ -8,6 +8,7 @@ import DataState from '@/shared/components/DataState.vue';
 import ManagementPanel from '@/shared/components/ManagementPanel.vue';
 import { canEdit } from '@/modules/auth/session';
 import NotebookProblemTypes from '@/modules/notebooks/NotebookProblemTypes.vue';
+import CompanyLogo from './CompanyLogo.vue';
 import CompanyCatalogManager from './CompanyCatalogManager.vue';
 import { cloud } from './api';
 import { useCatalog } from './queries';
@@ -59,7 +60,7 @@ const visibleCompanies = computed(() =>
               class="company-card"
               :to="{ path: '/questions', query: { company: company.id } }"
             >
-              <span class="initial" aria-hidden="true">{{ Array.from(company.name)[0] }}</span>
+              <CompanyLogo :key="company.name" :name="company.name" />
               <span class="company-name"
                 >{{ company.name }}<small v-if="!company.enabled">已停用</small></span
               >
@@ -139,16 +140,6 @@ const visibleCompanies = computed(() =>
   background-color: var(--bg);
   border-color: var(--line-strong);
 }
-.initial {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 7px;
-  color: #585961;
-  background: var(--surface-2);
-}
 .company-name {
   overflow-wrap: anywhere;
   line-height: 1.45;
@@ -188,10 +179,6 @@ const visibleCompanies = computed(() =>
     font-size: 14px;
     gap: 8px;
     min-height: 54px;
-  }
-  .initial {
-    width: 30px;
-    height: 30px;
   }
 }
 @container (max-width: 285px) {

@@ -214,6 +214,32 @@ describe('数据管理双栏', () => {
       expect(wrapper.get('.panel-count').text()).toBe(String(size));
     }
   });
+  it('八家公司显示独立图标，图标加载失败时保留首字和查题入口', async () => {
+    const names = ['字节跳动', '滴滴', '美团', '快手', '百度', '腾讯', '智谱', 'B站'];
+    const items = catalogOfSize(names.length).map((item, i) => ({ ...item, name: names[i]! }));
+    vi.mocked(cloud.catalog).mockResolvedValue({ items });
+    await router.push('/settings');
+    await vi.waitFor(() => expect(wrapper.findAll('.company-logo img')).toHaveLength(8));
+    const sources = wrapper.findAll('.company-logo img').map((img) => img.attributes('src'));
+    expect(new Set(sources).size).toBe(8);
+    expect(sources.every((src) => src && !/^https?:/.test(src))).toBe(true);
+    const card = wrapper.get('.company-card');
+    await card.get('img').trigger('error');
+    expect(card.get('.company-logo').text()).toBe('字');
+    expect(card.attributes('href')).toBe('/mianjing/questions?company=' + items[0]!.id);
+  });
+  it('兼容简称和英文名称，陌生公司即使名称相似也仅显示首字', async () => {
+    const names = ['字节', 'ByteDance', '滴滴出行', '智谱 AI', 'Ｂ 站', '腾讯云合作伙伴', '其他'];
+    const items = catalogOfSize(names.length).map((item, i) => ({ ...item, name: names[i]! }));
+    vi.mocked(cloud.catalog).mockResolvedValue({ items });
+    await router.push('/settings');
+    await vi.waitFor(() => expect(wrapper.findAll('.company-logo')).toHaveLength(names.length));
+    const logos = wrapper.findAll('.company-logo');
+    expect(logos[0]!.get('img').attributes('src')).toBe(logos[1]!.get('img').attributes('src'));
+    expect(wrapper.findAll('.company-logo img')).toHaveLength(5);
+    expect(logos.slice(5).map((logo) => logo.text())).toEqual(['腾', '其']);
+  });
+
   it('停用公司仍可查题，跳转时只保留公司条件且从第一页开始', async () => {
     vi.mocked(cloud.catalog).mockResolvedValue({ items: [{ ...company, enabled: false }] });
     await router.push('/settings');
