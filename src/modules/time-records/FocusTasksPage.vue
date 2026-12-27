@@ -39,6 +39,7 @@ const {
   records,
   readFailed: recordsReadFailed,
   loadingRecords,
+  loadLocalHistory,
   reloadRecords,
   selectTask,
 } = useFocusTimer();
@@ -97,7 +98,7 @@ const roundTaskIds = computed(() => {
   return ids;
 });
 
-onMounted(reloadRecords);
+onMounted(loadLocalHistory);
 onBeforeUnmount(() => confirmation?.destroy());
 
 function durationLabel(id: string) {

@@ -273,3 +273,56 @@ it('校正时间跨刷新保留，重新分配与撤销都仅修改当前草稿'
   expect(timer.reviewRecord.value?.allocations?.map((r) => r.percent)).toEqual([20, 40, 40]);
   expect(send).not.toHaveBeenCalled();
 });
+
+it('历史独立于计时版本，更新失败时下次重试，同一版本不重读，降级兼容旧端', async () => {
+  const status = vi
+    .spyOn(focusAccountApi, 'status')
+    .mockResolvedValue({ ...idle, recordsRevision: '0' });
+  const list = vi
+    .mocked(personalApi.records)
+    .mockResolvedValue({ recordsRevision: '0', records: [record] });
+  const timer = openClock();
+  await flushPromises();
+  await timer.refreshAccount();
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(timer.records.value).toHaveLength(1);
+  status.mockResolvedValue({ ...idle, recordsRevision: '1' });
+  list
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ recordsRevision: '1', records: [] });
+  await timer.refreshAccount();
+  await flushPromises();
+  expect(timer.records.value).toHaveLength(1);
+  await timer.refreshAccount();
+  await flushPromises();
+  expect(timer.records.value).toHaveLength(0);
+  await timer.refreshAccount();
+  expect(list).toHaveBeenCalledTimes(3);
+  status.mockResolvedValue(idle);
+  list.mockResolvedValue([record]);
+  await timer.refreshAccount();
+  await flushPromises();
+  expect(timer.records.value).toEqual([record]);
+});
+
+it('前台空闲十秒同步，切换到活跃会话后每三秒同步', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const status = vi
+      .spyOn(focusAccountApi, 'status')
+      .mockResolvedValue({ ...idle, recordsRevision: '0' });
+    vi.mocked(personalApi.records).mockResolvedValue({ recordsRevision: '0', records: [] });
+    openClock();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(status).toHaveBeenCalledTimes(1);
+    status.mockResolvedValue({ ...pause, recordsRevision: '0' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(personalApi.records).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

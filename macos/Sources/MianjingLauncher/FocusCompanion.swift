@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import OSLog
 
 enum FocusSite {
     case production, local
@@ -401,12 +402,22 @@ final class FocusCompanion {
         }
     }
 
+    // Only a random job identifier, durations and counts. Never log evidence or credentials.
+    private static let analysisLog = Logger(subsystem: "work.xuxiao.mianjing", category: "focus-analysis")
+
     private func process(_ state: FocusSnapshot, token: String, grant: String) async throws {
         guard state.phase == .review, let pending = state.pending,
               let job: AnalysisRequest = try await requestOptional("focus-attributions/device/claim",
                 method: "POST", body: JSONEncoder().encode(Grant(grant: grant, indexed: workspace.enabled, jobId: state.aiJobId, selective: true, compact: true)), token: token),
               state.revision == job.revision, pending.id == job.roundId,
               self.token == token, localGrant == grant else { return }
+        guard let trace = UUID(uuidString: job.id)?.uuidString.lowercased() else { return }
+        let started = ProcessInfo.processInfo.systemUptime
+        func elapsed() -> Int { Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
+        var readMs = 0, prepareMs = 0, uploadMs = 0, uploadBytes = 0, retries = 0
+        defer {
+            Self.analysisLog.info("job=\(trace, privacy: .public) readMs=\(readMs) prepareMs=\(prepareMs) uploadMs=\(uploadMs) bytes=\(uploadBytes) retries=\(retries) clientMs=\(elapsed())")
+        }
         var ticket = job.ticket
         var batches: [[Evidence]]
         var manifest: [String]?
@@ -419,7 +430,9 @@ final class FocusCompanion {
             } else {
                 batches = try await CodexEvidence.read(job)
             }
+            readMs = elapsed()
             (batches, manifest) = try CodexEvidence.select(batches, for: job)
+            prepareMs = elapsed() - readMs
             failed = false
         }
         catch { batches = [[]]; failed = true }
@@ -435,7 +448,12 @@ final class FocusCompanion {
             }
             let data = Upload(ticket: ticket, grant: grant, last: i == batches.count-1, failed: failed, events: events, manifest: i == 0 ? manifest : nil)
             let endpoint = "focus-attributions/device/" + job.id + "/evidence"
+            let encoding = elapsed()
             let payload = try JSONEncoder().encode(data)
+            prepareMs += elapsed() - encoding
+            uploadBytes += payload.count
+            let uploading = elapsed()
+            defer { uploadMs += elapsed() - uploading }
             let result: Receipt
             do {
                 result = try await request(endpoint, method: "POST", body: payload, token: token)
@@ -443,6 +461,8 @@ final class FocusCompanion {
                 [.timedOut, .networkConnectionLost].contains(error.code) {
                 try Task.checkCancellation()
                 guard self.token == token, localGrant == grant else { return }
+                retries += 1
+                uploadBytes += payload.count
                 // Replaying the exact ticket returns the cached acknowledgement.
                 result = try await request(endpoint, method: "POST", body: payload, token: token)
             }

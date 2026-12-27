@@ -10,6 +10,9 @@ import type {
 import type { FocusRecord, FocusTaskSnapshot } from '@/modules/time-records/focusModel';
 import type { FocusTask } from '@/modules/time-records/focusTasks';
 
+export type FocusHistoryResponse =
+  FocusRecord[] | { records: FocusRecord[]; recordsRevision: string };
+
 export interface NotebookSummary {
   id: string;
   name: string;
@@ -80,7 +83,8 @@ export const personalApi = {
     input: { title: string; attributionNote?: string } | { completed: boolean },
   ) => send<FocusTask>('/focus-tasks/' + key(id), 'PATCH', input),
   deleteTask: (id: string) => send<null>('/focus-tasks/' + key(id), 'DELETE'),
-  records: (signal?: AbortSignal) => get<FocusRecord[]>('/focus-records', signal),
+  records: (signal?: AbortSignal) =>
+    get<FocusHistoryResponse>('/focus-records?versioned=1', signal),
   saveRecord: (id: string, input: FocusRecordInput) =>
     send<FocusRecord>('/focus-records/' + key(id), 'PUT', input),
   deleteRecord: (id: string) => send<null>('/focus-records/' + key(id), 'DELETE'),

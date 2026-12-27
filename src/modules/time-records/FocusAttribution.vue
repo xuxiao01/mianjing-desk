@@ -207,7 +207,13 @@ const from = ref(''),
   to = ref('');
 const settingsUrl = import.meta.env.BASE_URL + 'preferences';
 const base = '/mianjing/focus-attributions';
-type Task = { job?: string; abort: AbortController; stop?: boolean; changed?: boolean };
+type Task = {
+  started?: number;
+  job?: string;
+  abort: AbortController;
+  stop?: boolean;
+  changed?: boolean;
+};
 type Reply = AnalysisSummary & {
   result: Analysis | null;
   progress?: AnalysisProgress;
@@ -393,7 +399,7 @@ async function analyze() {
   }
   if (!canAnalyze.value || !reviewRecord.value || !reviewRange.value) return;
   if (!commitTime() || !reviewRecord.value || !reviewRange.value) return;
-  const task: Task = { abort: new AbortController() };
+  const task: Task = { started: performance.now(), abort: new AbortController() };
   const signal = task.abort.signal;
   running = task;
   failure.value = '';
@@ -507,6 +513,14 @@ async function follow(task: Task, id: string, draftVersion?: string) {
         analysisJob.value = { jobId, roundId, expiresAt, run, status: jobStatus };
     }
     if (terminalStatus(reply.status)) {
+      // Reopening an existing job is not an end-to-end timing sample.
+      if (task.started !== undefined) {
+        console.info('focus-analysis', {
+          job: id,
+          status: reply.status,
+          totalMs: Math.round(performance.now() - task.started),
+        });
+      }
       clearResult();
       progress.value = reply.progress;
       retryJob.value = reply.canRetry ? reply : undefined;
@@ -561,7 +575,11 @@ async function follow(task: Task, id: string, draftVersion?: string) {
 }
 async function resume(job: AnalysisSummary, retry = false) {
   if (running || !reviewOpen.value || job.roundId !== reviewRecord.value?.id) return;
-  const task: Task = { job: job.jobId, abort: new AbortController() };
+  const task: Task = {
+    started: retry ? performance.now() : undefined,
+    job: job.jobId,
+    abort: new AbortController(),
+  };
   running = task;
   failure.value = '';
   status.value = retry ? '正在补算…' : '正在恢复分析…';

@@ -27,8 +27,16 @@ import { summarizeTaskFocus } from './focusTaskStats';
 import { useFocusTasks } from './focusTasks';
 import { useFocusTimer } from './useFocusTimer';
 
-const { records, now, statsTimeZone, readFailed, loadingRecords, reloadRecords, wakeClock } =
-  useFocusTimer();
+const {
+  records,
+  now,
+  statsTimeZone,
+  readFailed,
+  loadingRecords,
+  loadLocalHistory,
+  reloadRecords,
+  wakeClock,
+} = useFocusTimer();
 const { tasks } = useFocusTasks();
 const statsConfig = {
   periods: [
@@ -83,7 +91,7 @@ function selectParent(key?: string) {
 
 let dayRefresh: number | undefined;
 onMounted(() => {
-  reloadRecords();
+  loadLocalHistory();
   wakeClock();
   dayRefresh = window.setInterval(wakeClock, minuteMs);
 });

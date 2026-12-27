@@ -710,6 +710,38 @@ describe('刷题本进度与筛选', () => {
     expect(repo.read().items[0]!.problems[0]!.leetcodeNumber).toBeNull();
     expect(titles()).toEqual([]);
   });
+  it('刷题加一次立即预览，失败恢复，成功只改本题且不再拉取全本', async () => {
+    const book = repo.create('算法').notebook;
+    const problem = addProblem(book.id, '两数之和');
+    vi.spyOn(personalApi, 'types').mockResolvedValue([]);
+    const detail = vi.spyOn(personalApi, 'notebook').mockResolvedValue({
+      ...book,
+      problemCount: 1,
+      problems: [problem],
+    });
+    const save = vi.spyOn(personalApi, 'progress');
+    let reject!: (error: Error) => void;
+    save
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      )
+      .mockResolvedValueOnce({ ...problem, practiceCount: 2 });
+    identity.value = admin;
+    await boot('/notebooks/' + book.id);
+    const count = () => wrapper.get('.notebook-count-value').text();
+    await vi.waitFor(() => expect(count()).toBe('0'));
+    await click('「两数之和」的刷题次数加 1');
+    expect(count()).toBe('1');
+    reject(new Error('保存失败'));
+    await vi.waitFor(() => expect(count()).toBe('0'));
+    await click('「两数之和」的刷题次数加 1');
+    await vi.waitFor(() => expect(count()).toBe('2'));
+    expect(detail).toHaveBeenCalledTimes(1);
+  });
+
   it('云端连续勾选按次序提交，保存失败回退到最后成功的选择', async () => {
     const book = repo.create('算法').notebook;
     const problem = addProblem(book.id, '两数之和');

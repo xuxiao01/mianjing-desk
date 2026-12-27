@@ -96,9 +96,16 @@ describe('AI 归因反馈', () => {
   });
   it('分析成功但比例相同时明确提示', async () => {
     const { wrapper, analyze, succeed } = page();
+    const metrics = vi.spyOn(console, 'info').mockImplementation(() => {});
     succeed([1, 1, 1, 1]);
     await analyze();
     expect(wrapper.text()).toContain('AI 建议与当前比例一致');
+    expect(metrics).toHaveBeenCalledWith('focus-analysis', {
+      job: 'test',
+      status: 'done',
+      totalMs: expect.any(Number),
+    });
+    metrics.mockRestore();
     wrapper.unmount();
   });
 });

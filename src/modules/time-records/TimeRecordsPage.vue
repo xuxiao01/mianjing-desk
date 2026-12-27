@@ -27,6 +27,7 @@ const {
   statsTimeZone,
   readFailed,
   loadingRecords,
+  loadLocalHistory,
   reloadRecords,
   removeRecord,
   wakeClock,
@@ -87,7 +88,7 @@ function confirmRemoval(record: FocusRecord, timeLabel: string, trigger: HTMLEle
 
 let dayRefresh: number | undefined;
 onMounted(() => {
-  reloadRecords();
+  loadLocalHistory();
   wakeClock();
   dayRefresh = window.setInterval(wakeClock, minuteMs);
 });

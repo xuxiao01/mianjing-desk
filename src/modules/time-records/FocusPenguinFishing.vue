@@ -1,7 +1,28 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps<{ state: 'idle' | 'running' | 'paused' | 'finished' }>();
+const stage = ref<HTMLElement>();
+const visible = ref(!document.hidden);
+const inView = ref(true);
+let observer: IntersectionObserver | undefined;
+function checkVisibility() {
+  visible.value = !document.hidden;
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', checkVisibility);
+  if (stage.value && typeof IntersectionObserver !== 'undefined') {
+    observer = new IntersectionObserver((entries) => {
+      inView.value = entries[entries.length - 1].isIntersecting;
+    });
+    observer.observe(stage.value);
+  }
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', checkVisibility);
+  observer?.disconnect();
+});
+
 const catching = ref(false);
 const catchDuration = 2000;
 let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -22,9 +43,10 @@ onBeforeUnmount(resetCatch);
 
 <template>
   <div
+    ref="stage"
     class="penguins"
     :data-state="state"
-    :class="{ catching }"
+    :class="{ catching, suspended: !visible || !inView }"
     :style="{ '--catch-duration': catchDuration + 'ms' }"
   >
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 736 160" aria-hidden="true">
@@ -493,6 +515,9 @@ button:disabled {
   .catching .eyes {
     opacity: 0;
   }
+}
+.penguins.suspended * {
+  animation-play-state: paused !important;
 }
 @keyframes blink {
   0%,

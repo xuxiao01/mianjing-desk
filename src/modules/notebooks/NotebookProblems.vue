@@ -247,12 +247,14 @@ async function updateRow(
 ) {
   if (savingRows.has(problem.id)) return false;
   savingRows.add(problem.id);
+  if (change.kind === 'increment') incrementPreview.set(problem.id, problem.practiceCount + 1);
   try {
     await props.updateProgress(props.notebook.id, problem.id, change);
   } catch (error) {
     message.error((error as Error).message);
     return false;
   } finally {
+    incrementPreview.delete(problem.id);
     savingRows.delete(problem.id);
   }
   if (restoreMissingFocus) {
@@ -322,6 +324,42 @@ onUnmounted(() => {
   desktopQuery?.removeEventListener('change', syncDesktop);
 });
 
+// Keep transient button state local to this cell. Sorting and filtering only
+// change after the server confirms the new value.
+const incrementPreview = reactive(new Map<string, number>());
+function CountCell({ problem }: { problem: NotebookProblem }) {
+  const count = incrementPreview.get(problem.id) ?? problem.practiceCount;
+  return h('div', { class: 'notebook-count-actions' }, [
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'cell-edit notebook-count-value',
+        title: String(count),
+        'aria-label': `修改「${problem.title}」的刷题次数，当前 ${count} 次`,
+        disabled: savingRows.has(problem.id),
+        onClick: (event: MouseEvent) => editCount(problem, event),
+      },
+      h(FrequencyBadge, {
+        count: count,
+        label: `刷题 ${count} 次`,
+      }),
+    ),
+    h(
+      NButton,
+      {
+        size: 'small',
+        quaternary: true,
+        class: 'notebook-count-add',
+        'aria-label': `「${problem.title}」的刷题次数加 1`,
+        disabled: savingRows.has(problem.id) || count === Number.MAX_SAFE_INTEGER,
+        onClick: (event: MouseEvent) => increment(problem, event),
+      },
+      { default: () => '+1' },
+    ),
+  ]);
+}
+
 const columns: DataTableColumns<NotebookRow> = [
   {
     title: '序号',
@@ -370,37 +408,7 @@ const columns: DataTableColumns<NotebookRow> = [
     title: '刷题次数',
     key: 'count',
     width: 148,
-    render: ({ problem }) =>
-      h('div', { class: 'notebook-count-actions' }, [
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'cell-edit notebook-count-value',
-            title: String(problem.practiceCount),
-            'aria-label': `修改「${problem.title}」的刷题次数，当前 ${problem.practiceCount} 次`,
-            disabled: savingRows.has(problem.id),
-            onClick: (event: MouseEvent) => editCount(problem, event),
-          },
-          h(FrequencyBadge, {
-            count: problem.practiceCount,
-            label: `刷题 ${problem.practiceCount} 次`,
-          }),
-        ),
-        h(
-          NButton,
-          {
-            size: 'small',
-            quaternary: true,
-            class: 'notebook-count-add',
-            'aria-label': `「${problem.title}」的刷题次数加 1`,
-            disabled:
-              savingRows.has(problem.id) || problem.practiceCount === Number.MAX_SAFE_INTEGER,
-            onClick: (event: MouseEvent) => increment(problem, event),
-          },
-          { default: () => '+1' },
-        ),
-      ]),
+    render: ({ problem }) => h(CountCell, { problem }),
   },
   {
     title: '掌握程度',

@@ -50,3 +50,31 @@ it.each(['paused', 'finished'] as const)(
     view.unmount();
   },
 );
+
+it('企鹅滚出视口后暂停，回到视口后恢复并释放观察器', async () => {
+  let notify!: (entries: { isIntersecting: boolean }[]) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: typeof notify) {
+        notify = cb;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  try {
+    const view = mount(FocusPenguinFishing, { props: { state: 'running' } });
+    notify([{ isIntersecting: false }]);
+    await view.vm.$nextTick();
+    expect(view.classes()).toContain('suspended');
+    notify([{ isIntersecting: true }]);
+    await view.vm.$nextTick();
+    expect(view.classes()).not.toContain('suspended');
+    view.unmount();
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

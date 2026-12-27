@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, nextTick, ref, watch } from 'vue';
 import { NButton, NModal } from 'naive-ui';
 import {
   LockKeyhole,
@@ -305,7 +305,9 @@ function adjustZero() {
   if (fixed) focusAllocationControl('lock-allocation-' + fixed.task.id);
 }
 
+onBeforeUnmount(props.timer.flushDraft);
 function resetSlider() {
+  props.timer.flushDraft();
   sliderEdit = undefined;
 }
 
@@ -321,7 +323,7 @@ function beginSlider(keyboard: boolean) {
 
 function adjustRing(id: string, value: number) {
   if (active.value?.task.id !== id || !adjustable.value) return;
-  changePercent(activeIndex.value, value, beginSlider(false).weights);
+  changePercent(activeIndex.value, value, beginSlider(false).weights, true);
 }
 function finishRing(id: string, cancel: boolean) {
   if (sliderEdit?.id !== id || active.value?.task.id !== id) return;
@@ -341,12 +343,13 @@ function changeSlider(event: Event) {
 
 function commitSlider() {
   const edit = sliderEdit;
-  resetSlider();
+  sliderEdit = undefined;
   const index = activeIndex.value;
   if (!edit || active.value?.task.id !== edit.id || active.value.percent === edit.weights[index])
-    return;
+    return props.timer.flushDraft();
   // Keep the just-locked row selected even when it was the default selection.
   if (fixShare(index)) selectedId.value = edit.id;
+  else props.timer.flushDraft();
 }
 
 function sliderKeydown(event: KeyboardEvent) {

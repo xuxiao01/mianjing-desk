@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect }
 import { useQuery } from '@tanstack/vue-query';
 import { queryClient } from '@/app/query-client';
 import { identity } from '@/modules/auth/session';
-import { personalApi, personalKeys } from '@/modules/personal/api';
+import { personalApi, personalKeys, type FocusHistoryResponse } from '@/modules/personal/api';
 import { personalScope, requirePersonalScope } from '@/modules/personal/access';
 import { focusAccountApi, type AccountFocusSnapshot, type FocusAction } from './focusAccount';
 import { readTask, type FocusTask } from './focusTasks';
@@ -74,6 +74,7 @@ const statsTimeZone = computed(() => (cloud.value ? 'Asia/Shanghai' : undefined)
 const controlsBlocked = computed(
   () => cloud.value && (accountStatus.value !== 'ready' || accountBusy.value),
 );
+const versionedHistory = ref(false);
 let accountSnapshot: AccountFocusSnapshot | undefined;
 let anchor: { server: number; monotonic: number } | undefined;
 let activeRead: AbortController | undefined;
@@ -87,11 +88,32 @@ function resetAccount() {
   actionResult.value = undefined;
   activeRead?.abort();
   activeRead = undefined;
+  draftDirty = false;
   accountSnapshot = undefined;
+  versionedHistory.value = false;
   anchor = undefined;
   accountStatus.value = 'loading';
   accountBusy.value = false;
   accountMessage.value = '';
+}
+
+// The list owns its revision. A status response alone must never mark a
+// failed or in-flight fetch as current, even when the session has not changed.
+function checkHistory(snapshot: AccountFocusSnapshot) {
+  const key = personalKeys.records(personalScope.value);
+  const state = queryClient.getQueryState<FocusHistoryResponse>(key);
+  const cached = state?.data;
+  const versioned = typeof snapshot.recordsRevision === 'string';
+  const fallback = versionedHistory.value && !versioned;
+  versionedHistory.value = versioned;
+  if (!state || state.fetchStatus !== 'idle' || (state.isInvalidated && state.status !== 'error'))
+    return;
+  if (
+    fallback ||
+    (versioned && (Array.isArray(cached) || cached?.recordsRevision !== snapshot.recordsRevision))
+  ) {
+    void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
+  }
 }
 
 function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false) {
@@ -102,6 +124,7 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
   now.value = snapshot.serverNow;
   if (!snapshot.pending) analysisJob.value = null;
   else if (snapshot.attribution !== undefined) analysisJob.value = snapshot.attribution;
+  checkHistory(snapshot);
   if (previous?.revision === snapshot.revision) return;
   accountSnapshot = snapshot;
   const keepDraft = !!snapshot.pending && snapshot.pending.id === session.value.pending?.id;
@@ -137,7 +160,7 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
       session.value = restoreAccountReview(owner, snapshot.revision, session.value);
     else storeAccountReview(owner, snapshot.revision, session.value);
   }
-  if (previous?.round || previous?.pending)
+  if (!versionedHistory.value && (previous?.round || previous?.pending))
     void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
   if (!keepDraft) saveError.value = '';
 }
@@ -172,7 +195,8 @@ async function accountAction(input: FocusAction) {
     if (result.record) {
       lastRecord.value = result.record;
       actionResult.value = { type: 'saved', record: result.record };
-      void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
+      if (!versionedHistory.value)
+        void queryClient.invalidateQueries({ queryKey: personalKeys.records(personalScope.value) });
     } else if (
       input.action === 'start' ||
       input.action === 'pause' ||
@@ -315,8 +339,16 @@ const progress = computed(() =>
   session.value.mode === 'countdown' ? 100 * (1 - remaining.value / targetMs.value) : 0,
 );
 
-function updateSession(changes: Partial<FocusSession>) {
+let draftDirty = false;
+function updateSession(changes: Partial<FocusSession>, preview = false) {
   session.value = { ...session.value, ...changes };
+  draftDirty = true;
+  if (!preview) flushDraft();
+}
+
+function flushDraft() {
+  if (!draftDirty) return;
+  draftDirty = false;
   const scope = personalScope.value;
   if (scope === 'local') writeFocusSession(session.value);
   else if (typeof scope === 'number' && accountSnapshot && session.value.pending)
@@ -345,6 +377,7 @@ async function removeRecord(id: string) {
   await personalApi.deleteRecord(id);
   if (account !== identity.value) return;
   if (lastRecord.value?.id === id) lastRecord.value = null;
+  channel?.postMessage('refresh');
   await queryClient.invalidateQueries({ queryKey: personalKeys.records(scope) });
 }
 
@@ -551,24 +584,27 @@ function removeReviewTask(id: string) {
   });
 }
 
-function changePercent(index: number, value: number, weights?: readonly number[]) {
+function changePercent(index: number, value: number, weights?: readonly number[], preview = false) {
   const current = percentages.value;
   if (!canAdjustShares.value || fixedShares.value.has(index)) return;
   if (!Number.isInteger(value) || value < 0 || value > remainingShare.value) return;
   if (current[index] !== undefined && current[index] !== value) {
-    setPercentages(changeFocusShare(current, index, value, fixedShares.value, weights));
+    setPercentages(changeFocusShare(current, index, value, fixedShares.value, weights), preview);
   }
 }
 
-function setPercentages(values: number[]) {
+function setPercentages(values: number[], preview = false) {
   const pending = session.value.pending;
   if (!pending) return;
-  updateSession({
-    pending: {
-      ...pending,
-      allocations: allocations.value.map((task, index) => ({ ...task, percent: values[index] })),
+  updateSession(
+    {
+      pending: {
+        ...pending,
+        allocations: allocations.value.map((task, index) => ({ ...task, percent: values[index] })),
+      },
     },
-  });
+    preview,
+  );
 }
 
 function fixShare(index: number) {
@@ -701,22 +737,34 @@ export function useFocusClock() {
     wakeClock();
     void refreshAccount();
   }
+  const idle = computed(() => !session.value.round && !session.value.pending);
   function schedulePoll() {
+    window.clearTimeout(poll);
+    if (!cloud.value) return;
     poll = window.setTimeout(
       () => {
         refreshView();
         schedulePoll();
       },
-      document.hidden ? 15_000 : 3_000,
+      document.hidden ? 15_000 : idle.value ? 10_000 : 3_000,
     );
+  }
+
+  watch([cloud, idle], schedulePoll);
+  function visibilityChanged() {
+    if (document.hidden) flushDraft();
+    else refreshView();
+    schedulePoll();
   }
 
   onMounted(() => {
     resetAccount();
     session.value = readScopedSession(personalScope.value);
     restoreClock();
-    document.addEventListener('visibilitychange', refreshView);
+    document.addEventListener('visibilitychange', visibilityChanged);
     window.addEventListener('pageshow', refreshView);
+    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('blur', flushDraft);
     window.addEventListener('online', refreshView);
     window.addEventListener('storage', syncRecords);
     if (typeof window.BroadcastChannel === 'function') {
@@ -733,11 +781,14 @@ export function useFocusClock() {
   });
 
   onUnmounted(() => {
+    flushDraft();
+    window.removeEventListener('pagehide', flushDraft);
+    window.removeEventListener('blur', flushDraft);
     resetAccount();
     window.clearTimeout(poll);
     channel?.close();
     channel = undefined;
-    document.removeEventListener('visibilitychange', refreshView);
+    document.removeEventListener('visibilitychange', visibilityChanged);
     window.removeEventListener('pageshow', refreshView);
     window.removeEventListener('online', refreshView);
     window.removeEventListener('storage', syncRecords);
@@ -862,14 +913,23 @@ export function useFocusTimer() {
       queryKey: computed(() => personalKeys.records(personalScope.value)),
       queryFn: ({ signal }) => personalApi.records(signal),
       enabled: cloud,
-      refetchOnWindowFocus: true,
-      refetchInterval: 3000,
+      staleTime: computed(() => (versionedHistory.value ? Infinity : 0)),
+      refetchOnWindowFocus: computed(() => !versionedHistory.value),
+      refetchInterval: computed(() => (versionedHistory.value ? (false as const) : 3000)),
     },
     queryClient,
   );
-  const records = computed(() => (cloud.value ? (remote.data.value ?? []) : localRecords.value));
+  const records = computed(() => {
+    if (!cloud.value) return localRecords.value;
+    const data = remote.data.value;
+    return Array.isArray(data) ? data : (data?.records ?? []);
+  });
   const loadingRecords = computed(() => cloud.value && remote.isPending.value);
   const readFailed = computed(() => (cloud.value ? remote.isError.value : localReadFailed.value));
+
+  function loadLocalHistory() {
+    if (personalScope.value === 'local') reloadLocalRecords();
+  }
 
   function reloadRecords() {
     if (cloud.value) return remote.refetch();
@@ -932,10 +992,12 @@ export function useFocusTimer() {
     setReviewDuration,
     addReviewTask,
     removeReviewTask,
+    flushDraft,
     changePercent,
     fixShare,
     unfixShare,
     averagePercentages,
+    loadLocalHistory,
     reloadRecords,
     removeRecord,
     wakeClock,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { formatFocusPercent } from './focusModel';
 
 type Row = {
@@ -72,6 +72,18 @@ function begin(e: PointerEvent, arc: (typeof arcs.value)[number]) {
     moved: false,
   };
 }
+// Accumulate each angular delta (including wrap-around), render the last value once per frame.
+let frame: number | undefined;
+function flushMove() {
+  if (frame === undefined) return;
+  cancelAnimationFrame(frame);
+  frame = undefined;
+  const d = drag.value;
+  if (d) emit('adjust', d.id, Math.round(d.value));
+}
+onBeforeUnmount(() => {
+  if (frame !== undefined) cancelAnimationFrame(frame);
+});
 function move(e: PointerEvent) {
   const d = drag.value;
   if (!d || d.pointer !== e.pointerId) return;
@@ -82,7 +94,7 @@ function move(e: PointerEvent) {
   d.moved = true;
   d.angle = next;
   d.value = Math.min(props.maximum, Math.max(0, d.value + delta));
-  emit('adjust', d.id, Math.round(d.value));
+  frame ??= requestAnimationFrame(flushMove);
 }
 watch(
   () => props.rows,
@@ -102,6 +114,10 @@ watch(
 function finish(e: PointerEvent, cancel: boolean) {
   const d = drag.value;
   if (!d || d.pointer !== e.pointerId) return;
+  if (cancel && frame !== undefined) {
+    cancelAnimationFrame(frame);
+    frame = undefined;
+  } else flushMove();
   drag.value = undefined;
   if (!d.moved) return;
   if (cancel || Math.round(d.value) === d.initial) origin.value = d.originalOrigin;

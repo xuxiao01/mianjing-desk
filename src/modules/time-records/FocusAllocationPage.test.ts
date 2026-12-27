@@ -1183,6 +1183,12 @@ it('保留未编辑的短时记录，只允许修改为至少一分钟，可输�
   expect(stored().records[0].elapsedMs).toBe((27 * 60 + 13) * minuteMs);
 });
 
+async function renderedShares() {
+  await new Promise(requestAnimationFrame);
+  await nextTick();
+  return taskIds.map((id) => Number(percent(id).value));
+}
+
 function ringPointer() {
   const svg = allocation()!.querySelector<SVGSVGElement>('.allocation-ring svg')!;
   svg.setPointerCapture = vi.fn();
@@ -1207,13 +1213,14 @@ it('拖动圆环跨过十二点，经过 100% 再回拉沿用初始权重，取�
   const pointer = ringPointer();
   await pointer('pointerdown', 95, '.slice');
   await pointer('pointermove', 5);
-  expect(shares()).toEqual([50, 25, 25]);
+  expect(await renderedShares()).toEqual([50, 25, 25]);
+  expect(shares()).toEqual([40, 30, 30]); // Preview is not committed during a drag.
   await pointer('pointercancel', 5);
   expect(shares()).toEqual([40, 30, 30]);
   await pointer('pointerdown', 40, '.grip');
   await pointer('pointermove', 75);
   await pointer('pointermove', 0);
-  expect(shares()).toEqual([100, 0, 0]);
+  expect(await renderedShares()).toEqual([100, 0, 0]);
   await pointer('pointermove', 65);
   await pointer('pointermove', 40);
   await pointer('pointerup', 40);
@@ -1229,9 +1236,10 @@ it('拖动未选中的扇区，保持已锁比例，松手后仅锁本项，末�
   const initial = shares()!;
   await pointer('pointerdown', 70, '.slice:nth-child(2)');
   await pointer('pointermove', 80);
-  expect(shares()).toEqual([initial[0] - 10, initial[1] + 10, 10]);
+  expect(await renderedShares()).toEqual([initial[0] - 10, initial[1] + 10, 10]);
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews']);
   await pointer('pointerup', 80);
+  expect(shares()).toEqual([initial[0] - 10, initial[1] + 10, 10]);
   expect(stored().allocationDraft?.fixedTaskIds).toEqual(['interviews', 'fundamentals']);
   expect(allocation()!.querySelector('.grip')).toBeNull();
 });

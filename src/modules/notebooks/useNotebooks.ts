@@ -11,7 +11,12 @@ import {
 } from 'vue';
 import { queryClient } from '@/app/query-client';
 import { identity } from '@/modules/auth/session';
-import { personalApi, personalKeys, type NotebookSummary } from '@/modules/personal/api';
+import {
+  personalApi,
+  personalKeys,
+  type NotebookDetail,
+  type NotebookSummary,
+} from '@/modules/personal/api';
 import { personalScope, requirePersonalScope } from '@/modules/personal/access';
 import { ApiError } from '@/shared/api/http';
 import type { NotebookCover } from './notebookCovers';
@@ -20,6 +25,7 @@ import {
   NOTEBOOK_STORAGE_KEY,
   type Notebook,
   type NotebookCollection,
+  type NotebookProblem,
   type NotebookProblemInput,
   type NotebookProblemPatch,
   type NotebookProgressChange,
@@ -182,28 +188,57 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
   }
 
   const writes = new Map<string, Promise<void>>();
-  function updateProblem(id: string, problemId: string, patch: NotebookProblemPatch) {
+  // Keep tag edits and progress changes to the same question in write order.
+  function saveProblem(
+    id: string,
+    problemId: string,
+    localWrite: () => NotebookCollection,
+    remoteWrite: () => Promise<NotebookProblem>,
+    tagsChanged = false,
+  ) {
     const account = identity.value;
     const save = async () => {
       if (account !== identity.value) throw new Error('登录状态已变化，请重试');
-      await change(
-        () => {
-          local.value = repository.updateProblem(id, problemId, patch);
-        },
-        async () => {
-          await personalApi.updateProblem(id, problemId, patch);
-        },
-        patch.typeIds
-          ? [(scope) => personalKeys.notebook(scope, id), personalKeys.types]
-          : [(scope) => personalKeys.notebook(scope, id)],
-      );
+      const scope = requirePersonalScope();
+      if (scope === 'local') {
+        local.value = localWrite();
+        return;
+      }
+      const key = personalKeys.notebook(scope, id);
+      const updated = await remoteWrite();
+      if (account !== identity.value) throw new Error('登录状态已变化，请重试');
+      const state = queryClient.getQueryState<NotebookDetail | null>(key);
+      const book = state?.data;
+      // A concurrent refresh or structural edit can make our row snapshot stale.
+      if (
+        state?.fetchStatus !== 'idle' ||
+        state.isInvalidated ||
+        !book?.problems.some((row) => row.id === problemId)
+      ) {
+        await queryClient.invalidateQueries({ queryKey: key });
+      } else {
+        queryClient.setQueryData(key, {
+          ...book,
+          problems: book.problems.map((row) => (row.id === problemId ? updated : row)),
+        });
+      }
+      if (tagsChanged) await queryClient.invalidateQueries({ queryKey: personalKeys.types(scope) });
     };
-    // Serialize complete tag selections, even when the popover has already closed.
     const pending = (writes.get(problemId) ?? Promise.resolve()).then(save, save);
     writes.set(problemId, pending);
     return pending.finally(() => {
       if (writes.get(problemId) === pending) writes.delete(problemId);
     });
+  }
+
+  function updateProblem(id: string, problemId: string, patch: NotebookProblemPatch) {
+    return saveProblem(
+      id,
+      problemId,
+      () => repository.updateProblem(id, problemId, patch),
+      () => personalApi.updateProblem(id, problemId, patch),
+      patch.typeIds !== undefined,
+    );
   }
 
   const notebookLists = [personalKeys.notebooks, personalKeys.details];
@@ -261,14 +296,11 @@ export function useNotebooks(options: NotebookQueryOptions = {}) {
     },
     updateProblem,
     updateProblemProgress(id: string, problemId: string, progress: NotebookProgressChange) {
-      return change(
-        () => {
-          local.value = repository.updateProblemProgress(id, problemId, progress);
-        },
-        async () => {
-          await personalApi.progress(id, problemId, progress);
-        },
-        [(scope) => personalKeys.notebook(scope, id)],
+      return saveProblem(
+        id,
+        problemId,
+        () => repository.updateProblemProgress(id, problemId, progress),
+        () => personalApi.progress(id, problemId, progress),
       );
     },
     addProblemType(name: string) {

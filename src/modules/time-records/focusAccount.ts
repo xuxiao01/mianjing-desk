@@ -5,6 +5,7 @@ import type { FocusMode, FocusRecord, FocusRound, FocusSelection } from './focus
 export interface AccountFocusSnapshot extends FocusSelection {
   attribution?: AnalysisSummary | null;
   revision: number;
+  recordsRevision?: string;
   serverNow: number;
   statsTimeZone: 'Asia/Shanghai';
   phase: 'idle' | 'running' | 'paused' | 'review';
