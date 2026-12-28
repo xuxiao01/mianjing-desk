@@ -189,7 +189,8 @@ p button {
   color: #252421;
   text-decoration: underline;
 }
-@media (max-width: 1150px) {
+/* Keep the side picker inside the viewport beside the centered 800px editor. */
+@media (max-width: 1400px) {
   .memo-task-picker {
     top: 68px;
     left: auto;

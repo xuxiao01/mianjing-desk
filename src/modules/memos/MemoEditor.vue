@@ -292,7 +292,7 @@ function key(event: KeyboardEvent) {
 
 .memo-editor {
   position: relative;
-  width: min(550px, calc(100vw - 28px));
+  width: min(800px, calc(100vw - 28px));
   max-height: calc(100dvh - 50px);
   display: flex;
   flex-direction: column;
@@ -352,7 +352,7 @@ textarea,
 .lines {
   margin: 14px 0 18px;
   min-height: 44px;
-  flex: 0 1 182px;
+  flex: 0 1 min(52dvh, 576px);
   overflow: auto;
   overscroll-behavior: contain;
   resize: none;
