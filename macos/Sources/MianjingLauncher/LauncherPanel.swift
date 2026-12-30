@@ -17,8 +17,10 @@ final class LauncherPanelState: ObservableObject {
         if !signedIn { timer = [.loginTimer] }
         else if working || offline || focus == nil { timer = [] }
         else { timer = [.timerControl] }
+        let account: [LauncherAction] = FocusCompanion.attributionEnabled
+            ? [.attribution, .logoutTimer] : [.logoutTimer]
         return timer + [.timeRecords, .questions, .notebooks]
-            + (signedIn && !working ? [.attribution, .logoutTimer] : []) + [.quit]
+            + (signedIn && !working ? account : []) + [.quit]
     }
 
     var controlTitle: String {

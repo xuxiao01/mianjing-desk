@@ -154,6 +154,7 @@ export function useFocusTasks() {
       return false;
     }
     const title = taskTitle(name);
+    if (attributionNote === undefined) attributionNote = stored.attributionNote;
     const updated =
       title === stored.title && attributionNote === stored.attributionNote
         ? stored

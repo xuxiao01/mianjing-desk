@@ -8,6 +8,7 @@ import DeskLayout from '@/layouts/DeskLayout.vue';
 import ReadingLayout from '@/layouts/ReadingLayout.vue';
 import { useCatalog } from '@/modules/cloud/queries';
 import { syncSession } from '@/modules/auth/session';
+import { attributionEnabled } from '@/modules/time-records/focusAnalysis';
 import FocusAnalysisNotice from '@/modules/time-records/FocusAnalysisNotice.vue';
 import { useFocusClock } from '@/modules/time-records/useFocusTimer';
 
@@ -101,7 +102,7 @@ onUnmounted(() => window.removeEventListener('storage', syncSession));
   <NConfigProvider :theme-overrides="theme" :locale="zhCN" :date-locale="dateZhCN">
     <NDialogProvider>
       <NMessageProvider>
-        <FocusAnalysisNotice />
+        <FocusAnalysisNotice v-if="attributionEnabled" />
         <RouterView v-if="route.meta.public || route.meta.standalone" :key="route.path" />
         <ReadingLayout v-else-if="route.meta.immersive" />
         <DeskLayout v-else />

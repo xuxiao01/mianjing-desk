@@ -3,6 +3,22 @@ import Testing
 @testable import MianjingLauncher
 
 struct FocusCompanionTests {
+    @MainActor @Test
+    func timerOnlyPanel() {
+        let panel = LauncherPanelState()
+        #expect(panel.actions.contains(.loginTimer))
+        panel.signedIn = true
+        panel.authorized = true
+        panel.focus = FocusSnapshot(phase: .running, mode: .countUp, minutes: 25, revision: 1,
+                                    serverNow: 5000, taskLabel: "项目", canStart: false,
+                                    round: .init(id: "round", elapsedMs: 2000, runningSince: 4000))
+        #expect(!FocusCompanion.attributionEnabled)
+        #expect(!panel.actions.contains(.attribution))
+        #expect(panel.actions.contains(.logoutTimer))
+        #expect(panel.actions.contains(.timerControl))
+        #expect(panel.controlTitle == "暂停")
+    }
+
     @Test
     func serverClockAndOfflineDisplay() {
         let start = 1_800_000_000_000.0

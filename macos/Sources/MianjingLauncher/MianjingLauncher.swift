@@ -165,6 +165,7 @@ private final class LauncherDelegate: NSObject, NSApplicationDelegate, NSPopover
         case .loginTimer:
             url = focus.loginURL()
         case .attribution:
+            guard FocusCompanion.attributionEnabled else { return }
             popover.performClose(nil)
             if focus.authorized {
                 let alert = NSAlert()

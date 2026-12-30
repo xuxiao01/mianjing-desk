@@ -11,7 +11,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-vue-next';
-import { analysisJob } from './focusAnalysis';
+import FocusTimeRange from './FocusTimeRange.vue';
+import { analysisJob, attributionEnabled } from './focusAnalysis';
 import FocusAttribution from './FocusAttribution.vue';
 import FocusAllocationRing from './FocusAllocationRing.vue';
 import { focusTaskColors } from './focusTaskColors';
@@ -51,14 +52,16 @@ const {
   canAdjustShares,
   averagePercentages,
 } = props.timer;
-const hasAI = computed(() =>
+const timeRange = ref<InstanceType<typeof FocusTimeRange>>();
+const canEditRange = computed(() =>
   Boolean(props.timer.cloud.value && (allocationDraft.value || session.value.pending?.task?.id)),
 );
+const hasAI = computed(() => attributionEnabled && canEditRange.value);
 watch(
   [reviewOpen, () => session.value.pending?.id],
   ([open, id]) => {
     if (!open) return;
-    const job = analysisJob.value;
+    const job = hasAI.value && analysisJob.value;
     aiMode.value = !!job && job.roundId === id && job.expiresAt > Date.now();
   },
   { immediate: true },
@@ -394,6 +397,7 @@ function averageRemaining() {
 
 async function saveRecord(allowZero = false) {
   if (!reviewRecord.value || saving.value || controlsBlocked.value) return;
+  if (timeRange.value && !timeRange.value.commitTime()) return;
   if (ai.value && !ai.value.commitTime()) return;
   commitPercent();
   resetSlider();
@@ -491,7 +495,7 @@ function handleDurationKey(event: KeyboardEvent) {
       class="allocation-modal"
       :class="{
         'single-record-modal': !allocationDraft,
-        'single-ai': timer.cloud.value && session.pending?.task?.id,
+        'single-ai': hasAI && session.pending?.task?.id,
       }"
       role="dialog"
       aria-modal="true"
@@ -532,6 +536,7 @@ function handleDurationKey(event: KeyboardEvent) {
       <form v-if="session.pending" class="allocation-content" @submit.prevent="saveRecord()">
         <div class="allocation-body">
           <FocusAttribution v-if="hasAI" ref="ai" :timer="timer" :active="aiMode" />
+          <FocusTimeRange v-else-if="canEditRange" ref="timeRange" :timer="timer" />
           <div :class="{ 'allocation-layout': allocationDraft }">
             <div class="record-duration" :class="'duration-' + durationSize">
               <div class="duration-dial">

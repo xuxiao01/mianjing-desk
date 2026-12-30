@@ -291,6 +291,75 @@ it('单任务倒计时到点只提示一次，恢复页面不回放保存结果'
   expect(document.querySelector('.n-message')).toBeNull();
 });
 
+it('停用归因后忽略旧分析，云端待分配记录仍可手动校正时间和比例', async () => {
+  const now = Date.UTC(2026, 11, 29, 8, 0);
+  identity.value = {
+    role: 'admin',
+    user: { id: 77, email: 'manual@example.test', username: 'manual' },
+    isAdmin: true,
+    canEdit: true,
+  };
+  vi.spyOn(personalApi, 'tasks').mockResolvedValue([]);
+  vi.spyOn(personalApi, 'records').mockResolvedValue([]);
+  const devices = vi.spyOn(focusAccountApi, 'devices').mockResolvedValue([]);
+  const send = vi.spyOn(focusAccountApi, 'send').mockRejectedValue(new Error('保留待确认记录'));
+  vi.spyOn(focusAccountApi, 'status').mockResolvedValue({
+    revision: 3,
+    serverNow: now,
+    statsTimeZone: 'Asia/Shanghai',
+    phase: 'review',
+    mode: 'count-up',
+    minutes: 25,
+    selectedTaskId: null,
+    excludedSubtaskIds: [],
+    round: null,
+    editableDuration: true,
+    attribution: {
+      jobId: 'old',
+      roundId: 'pending',
+      run: 1,
+      status: 'done',
+      expiresAt: Date.now() + minuteMs,
+    },
+    pending: {
+      id: 'pending',
+      mode: 'count-up',
+      openedAt: now - 60 * minuteMs,
+      endedAt: now,
+      elapsedMs: 60 * minuteMs,
+      status: 'completed',
+      reward: null,
+      parentTask: project,
+      allocations: testTasks.slice(0, 2).map((task) => ({ ...task, percent: 50 })),
+    },
+  });
+  await open();
+  await flushPromises();
+  await click('继续分配');
+  await vi.waitFor(() => expect(allocation()).not.toBeNull());
+  expect(allocation()?.textContent).not.toMatch(/AI 分析|自由分配|重新分析/);
+  expect(allocation()?.textContent).toContain('合计 100%');
+  expect(devices).not.toHaveBeenCalled();
+  await new DOMWrapper(allocation()!.querySelector('.time-range button')!).trigger('click');
+  const inputs = allocation()!.querySelectorAll<HTMLInputElement>('input[type=datetime-local]');
+  expect(inputs).toHaveLength(2);
+  await new DOMWrapper(inputs[0]!).setValue('2026-12-29T14:30');
+  await click('应用时间');
+  await setPercent('algorithms', '60');
+  await click('保存记录');
+  expect(send).toHaveBeenCalledWith(
+    {
+      action: 'save',
+      roundId: 'pending',
+      shares: [60, 40],
+      fromMs: now - 90 * minuteMs,
+      toMs: now,
+      elapsedMs: 90 * minuteMs,
+    },
+    3,
+  );
+});
+
 it('账号同步不提示开始，操作失败不误报成功，倒计时等待对应记录到达', async () => {
   const now = Date.now();
   const running: AccountFocusSnapshot = {

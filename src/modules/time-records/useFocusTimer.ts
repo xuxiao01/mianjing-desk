@@ -1,4 +1,4 @@
-import { analysisJob } from './focusAnalysis';
+import { analysisJob, attributionEnabled } from './focusAnalysis';
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { queryClient } from '@/app/query-client';
@@ -122,7 +122,7 @@ function applyAccountSnapshot(snapshot: AccountFocusSnapshot, openReview = false
   anchor = { server: snapshot.serverNow, monotonic: performance.now() };
   accountStatus.value = 'ready';
   now.value = snapshot.serverNow;
-  if (!snapshot.pending) analysisJob.value = null;
+  if (!attributionEnabled || !snapshot.pending) analysisJob.value = null;
   else if (snapshot.attribution !== undefined) analysisJob.value = snapshot.attribution;
   checkHistory(snapshot);
   if (previous?.revision === snapshot.revision) return;
@@ -428,9 +428,9 @@ async function retrySave() {
           additionalTaskIds: additions,
           crossGroup: allocationDraft.value?.crossGroup,
         }),
-        ...(allocationDraft.value?.corrections?.length && {
-          corrections: allocationDraft.value.corrections,
-        }),
+        ...(attributionEnabled && allocationDraft.value?.corrections?.length
+          ? { corrections: allocationDraft.value.corrections }
+          : {}),
       });
       if (!completed && identity.value === account) {
         if (session.value.pending?.id !== record.id) {

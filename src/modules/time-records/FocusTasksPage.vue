@@ -11,6 +11,7 @@ import {
   type InputInst,
 } from 'naive-ui';
 import PageHeading from '@/shared/components/PageHeading.vue';
+import { attributionEnabled } from './focusAnalysis';
 import FocusTaskRow from './FocusTaskRow.vue';
 import { formatStudyTime } from './focusModel';
 import {
@@ -214,7 +215,9 @@ async function saveName() {
         return;
       }
       expanded.value.add(task.id);
-    } else if (!(await renameTask(task.id, task.title, task.note.trim()))) {
+    } else if (
+      !(await renameTask(task.id, task.title, attributionEnabled ? task.note.trim() : undefined))
+    ) {
       message.info('这项任务已不存在。');
     }
     renameOpen.value = false;
@@ -306,7 +309,7 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
         </NButton>
       </form>
 
-      <details class="task-note">
+      <details v-if="attributionEnabled" class="task-note">
         <summary>AI 归因说明（选填）</summary>
         <NInput
           v-model:value="note"
@@ -398,16 +401,18 @@ function confirmTaskRemoval(task: FocusTask, trigger: HTMLButtonElement) {
         :status="renameError ? 'error' : undefined"
         @update:value="renameError = ''"
       />
-      <label for="focus-note">AI 归因说明（选填）</label>
-      <NInput
-        v-model:value="renameDraft.note"
-        type="textarea"
-        :rows="3"
-        :input-props="{ id: 'focus-note' }"
-        :disabled="saving"
-        :maxlength="300"
-        placeholder="分析时会提供给已授权的模型，请勿填写敏感信息"
-      />
+      <template v-if="attributionEnabled">
+        <label for="focus-note">AI 归因说明（选填）</label>
+        <NInput
+          v-model:value="renameDraft.note"
+          type="textarea"
+          :rows="3"
+          :input-props="{ id: 'focus-note' }"
+          :disabled="saving"
+          :maxlength="300"
+          placeholder="分析时会提供给已授权的模型，请勿填写敏感信息"
+        />
+      </template>
       <p v-if="renameError" class="task-message task-error" role="alert">{{ renameError }}</p>
       <div class="task-rename-actions">
         <NButton :disabled="saving" @click="renameOpen = false">取消</NButton>

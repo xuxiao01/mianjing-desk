@@ -501,6 +501,7 @@ it('累计时长按任务 ID 汇总，包含提前结束，删除和读取重试
 it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删除后保留统计', async () => {
   const task: FocusTask = {
     id: 'task-title-history',
+    attributionNote: '旧说明应保留',
     title: '旧任务名',
     createdAt: Date.now() - 90_000,
     completedAt: null,
@@ -527,6 +528,8 @@ it('待办改名保留任务 ID 和历史名称，取消删除无副作用，删
       task.title,
     );
   });
+  expect(document.querySelector('#focus-note')).toBeNull();
+  expect(page.text()).not.toContain('AI 归因说明');
   await renameThroughDialog(' 新任务名 ');
   expect(localStorage.getItem(key)).toBe(JSON.stringify({ ...task, title: '新任务名' }));
   expect(page.get('.task-duration').text()).toBe('1 分钟');

@@ -1,5 +1,8 @@
 import { shallowRef } from 'vue';
 
+// Restore only alongside renewed consent and server support.
+export const attributionEnabled = false;
+
 export type AnalysisSummary = {
   jobId: string;
   roundId: string;

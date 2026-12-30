@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import FocusMappings from './FocusMappings.vue';
 import MacWorkspace from './MacWorkspace.vue';
-import { HardDrive } from 'lucide-vue-next';
+import { HardDrive, Laptop } from 'lucide-vue-next';
+import { attributionEnabled } from '@/modules/time-records/focusAnalysis';
 import AiSettings from './AiSettings.vue';
 import { request } from '@/shared/api/http';
 import { productName } from '@/shared/brand';
@@ -28,7 +29,7 @@ const {
     queryKey: computed(() => ['focus-devices', identity.value?.user?.id]),
     queryFn: ({ signal }) => focusAccountApi.devices(signal),
     enabled: canEdit,
-    refetchInterval: 4000,
+    refetchInterval: attributionEnabled ? 4000 : false,
   },
   queryClient,
 );
@@ -55,7 +56,7 @@ async function removeGrant(id: string) {
 function revoke(id: string) {
   dialog.warning({
     title: '撤销这台 Mac 的授权？',
-    content: '这台 Mac 下次连接时会清除本机索引，重新登录后才能控制计时。',
+    content: '这台 Mac 需要重新登录才能控制计时。',
     positiveText: '撤销授权',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -80,26 +81,42 @@ function revoke(id: string) {
   <div>
     <PageHeading title="设置" />
     <FocusMappings
-      v-if="canEdit && identity?.user?.id"
+      v-if="attributionEnabled && canEdit && identity?.user?.id"
       :key="'mapping-' + identity.user.id"
       :owner="identity.user.id"
     />
     <AiSettings v-if="canEdit" :key="identity?.user?.id" />
     <section v-if="canEdit" class="menu-bar-card device-card" aria-labelledby="devices-title">
-      <h2 id="devices-title"><HardDrive :size="19" />本机工作空间</h2>
+      <h2 id="devices-title">
+        <HardDrive :size="19" />{{ attributionEnabled ? '本机工作空间' : 'Mac 计时设备' }}
+      </h2>
       <p v-if="isError">暂时无法读取设备。 <NButton text @click="refetch()">重试</NButton></p>
       <p v-else-if="isPending" role="status">正在读取授权…</p>
       <p v-else-if="!devices?.length" class="muted">
-        从 Mac 菜单栏打开 X² 快捷入口，登录并授权 Codex 归因后即可初始化。
+        <template v-if="attributionEnabled"
+          >从 Mac 菜单栏打开 X² 快捷入口，登录并授权 Codex 归因后即可初始化。</template
+        >
+        <template v-else>在 Mac 菜单栏打开 X² 快捷入口并登录，即可同步计时。</template>
       </p>
-      <MacWorkspace
-        v-for="device in devices"
-        :key="device.id"
-        :device="device"
-        @changed="refetch()"
-        @revoke="revoke(device.id)"
-        @revoke-attribution="revokeAI(device.id)"
-      />
+      <template v-else>
+        <template v-for="device in devices" :key="device.id">
+          <MacWorkspace
+            v-if="attributionEnabled"
+            :device="device"
+            @changed="refetch()"
+            @revoke="revoke(device.id)"
+            @revoke-attribution="revokeAI(device.id)"
+          />
+          <div v-else class="timer-device">
+            <Laptop :size="18" aria-hidden="true" />
+            <strong>Mac · {{ device.id.slice(0, 6) }}</strong>
+            <span class="muted"
+              >{{ new Date(device.expiresAt).toLocaleDateString('zh-CN') }} 到期</span
+            >
+            <NButton size="small" :disabled="revoking" @click="revoke(device.id)">撤销授权</NButton>
+          </div>
+        </template>
+      </template>
     </section>
     <section class="menu-bar-card" aria-labelledby="menu-bar-title">
       <h2 id="menu-bar-title">Mac 菜单栏图标</h2>
@@ -126,6 +143,17 @@ function revoke(id: string) {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+.timer-device {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.timer-device .muted {
+  margin-right: auto;
+  font-size: 13px;
 }
 .device-card {
   margin-bottom: 16px;

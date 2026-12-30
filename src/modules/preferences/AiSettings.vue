@@ -479,8 +479,8 @@ function dropAt(index: number) {
           </p>
         </div>
         <NCheckbox v-model:checked="form.approved"
-          >允许 X² 将过滤后的本轮 Codex 对话、会话名称及候选任务名称和归因说明发送至
-          {{ form.baseUrl }}（含中转方），包括备用切换。过滤可能遗漏敏感信息。</NCheckbox
+          >我确认 {{ form.baseUrl }} 为可信的服务地址，允许 X²
+          使用此密钥获取模型列表和测试连接。</NCheckbox
         >
         <header>
           <label>启用 <NSwitch v-model:value="form.enabled" /></label>

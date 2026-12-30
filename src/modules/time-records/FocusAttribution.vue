@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue';
+import FocusTimeRange from './FocusTimeRange.vue';
 import { NButton, useMessage } from 'naive-ui';
 import { CircleCheck, ChevronDown, ChevronRight, Undo2 } from 'lucide-vue-next';
 import {
@@ -203,8 +204,7 @@ const status = ref(''),
   details = ref(false),
   editing = ref(false),
   setup = ref(false);
-const from = ref(''),
-  to = ref('');
+const timeRange = ref<InstanceType<typeof FocusTimeRange>>();
 const settingsUrl = import.meta.env.BASE_URL + 'preferences';
 const base = '/mianjing/focus-attributions';
 type Task = {
@@ -256,35 +256,8 @@ function clearResult() {
 }
 const fields = (t: number) => new Date(t + 8 * 3600000).toISOString().slice(0, 16);
 const display = (t: number) => fields(t).slice(5).replace('T', ' ');
-function edit() {
-  const range = reviewRange.value;
-  if (!range) return;
-  from.value = fields(range.fromMs);
-  to.value = fields(range.toMs);
-  editing.value = true;
-}
 function commitTime() {
-  if (!editing.value) return true;
-  const start = Date.parse(from.value + '+08:00');
-  const end = timer.durationDraft.value
-    ? Date.parse(to.value + '+08:00')
-    : start + (reviewRecord.value?.elapsedMs ?? 0);
-  const pending = session.value.pending;
-  if (
-    !pending?.openedAt ||
-    !Number.isFinite(end - start) ||
-    end - start < 60000 ||
-    start < pending.openedAt - 86400000 ||
-    end > pending.endedAt + 86400000
-  ) {
-    message.warning('请检查起止时间，校正范围限原时段前后一天');
-    return false;
-  }
-  const current = reviewRange.value;
-  if (current && (fields(current.fromMs) !== from.value || fields(current.toMs) !== to.value))
-    timer.setRange(start, end);
-  editing.value = false;
-  return true;
+  return timeRange.value?.commitTime() ?? true;
 }
 function detach() {
   const task = running;
@@ -723,16 +696,7 @@ defineExpose({
 </script>
 <template>
   <div v-if="reviewRange" class="analysis">
-    <div class="line">
-      <button type="button" :disabled="reviewLocked" @click="editing ? (editing = false) : edit()">
-        {{ display(reviewRange.fromMs) }} –
-        {{
-          fields(reviewRange.fromMs).slice(0, 10) === fields(reviewRange.toMs).slice(0, 10)
-            ? fields(reviewRange.toMs).slice(11)
-            : display(reviewRange.toMs)
-        }}
-        <ChevronDown :size="14" />
-      </button>
+    <FocusTimeRange ref="timeRange" v-model:editing="editing" :timer="timer">
       <select
         v-if="active && devices.length > 1"
         v-model="device"
@@ -742,15 +706,7 @@ defineExpose({
         <option value="">选择 Mac</option>
         <option v-for="d in devices" :key="d.id" :value="d.id">Mac · {{ d.id.slice(0, 6) }}</option>
       </select>
-    </div>
-    <div v-if="editing" class="line">
-      <label>开始 <input v-model="from" type="datetime-local" /></label>
-      <label v-if="timer.durationDraft.value"
-        >结束 <input v-model="to" type="datetime-local"
-      /></label>
-      <span>北京时间</span
-      ><NButton size="small" :disabled="reviewLocked" @click="commitTime">应用时间</NButton>
-    </div>
+    </FocusTimeRange>
 
     <template v-if="active">
       <div v-if="status" class="analysis-progress" role="status">

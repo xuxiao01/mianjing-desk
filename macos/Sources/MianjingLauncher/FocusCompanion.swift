@@ -166,6 +166,9 @@ private final class FocusHTTPDelegate: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 final class FocusCompanion {
+    // Keep timer login independent of retired Codex permissions, even with an old server.
+    static var attributionEnabled: Bool { false }
+
     private struct Envelope<Value: Decodable>: Decodable {
         let success: Bool
         let data: Value?
@@ -199,7 +202,7 @@ final class FocusCompanion {
 
     private func revokeLocal() {
         stopAnalysis()
-        if let grant = localGrant {
+        if Self.attributionEnabled, let grant = localGrant {
             workspace.connect(site: site, grant: grant)
             workspace.disconnect(erase: true)
         }
@@ -210,7 +213,7 @@ final class FocusCompanion {
         get { UserDefaults.standard.string(forKey: grantKey) }
         set { UserDefaults.standard.set(newValue, forKey: grantKey) }
     }
-    var authorized: Bool { localGrant != nil && snapshot?.aiGrant == localGrant }
+    var authorized: Bool { Self.attributionEnabled && localGrant != nil && snapshot?.aiGrant == localGrant }
     private var nextPoll = 0.0
     private var syncedAt = 0.0
     private(set) var snapshot: FocusSnapshot?
@@ -283,7 +286,7 @@ final class FocusCompanion {
     }
 
     func woke() {
-        workspace.woke()
+        if Self.attributionEnabled { workspace.woke() }
         nextPoll = 0
         tick()
     }
@@ -308,7 +311,7 @@ final class FocusCompanion {
                 let state: FocusSnapshot = try await request("focus-session", token: token)
                 guard self.token == token, !working else { return }
                 accept(state)
-                guard state.revision == snapshot?.revision else { return }
+                guard Self.attributionEnabled, state.revision == snapshot?.revision else { return }
                 if state.aiGrant != localGrant { revokeLocal(); return }
                 guard let grant = localGrant, authorized else { return }
                 if state.workspaceVersion != nil {
@@ -383,7 +386,7 @@ final class FocusCompanion {
         let manifest: [String]?
     }
     func changeAuthorization() {
-        guard let token, !working else { return }
+        guard Self.attributionEnabled, let token, !working else { return }
         let revoke = authorized
         if revoke { revokeLocal() }
         working = true
@@ -516,7 +519,7 @@ final class FocusCompanion {
         case FocusFailure.rejected(400, let detail), FocusFailure.rejected(409, let detail):
             message = detail ?? "计时状态已变化。"
         default:
-            workspace.disconnect(erase: false)
+            if Self.attributionEnabled { workspace.disconnect(erase: false) }
             offline = true
             message = "账号计时暂时离线。"
         }
